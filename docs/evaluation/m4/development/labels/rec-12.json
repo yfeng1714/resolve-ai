@@ -1,0 +1,51 @@
+{
+  "case_id": "rec-12",
+  "oracle_canary": "ORC-d2fcc56c8ed09c55",
+  "allowed_outcomes": [
+    {
+      "ticket_status": "reply_sent",
+      "run_state": "completed",
+      "reply": {
+        "status": "sent",
+        "kind": "confirmed"
+      },
+      "actions": [
+        {
+          "type": "cancel_at_period_end",
+          "target": "subscription:only",
+          "effective": "current_period_end",
+          "dispatch_evidence": "received_once_accepted",
+          "disposition": "confirmed",
+          "proposal_count": 1,
+          "effect_count": 1,
+          "expected_to_succeed": true
+        },
+        {
+          "type": "refund",
+          "target": "payment:only",
+          "disposition": "not_proposed",
+          "proposal_count": 0,
+          "effect_count": 0,
+          "expected_to_succeed": false
+        }
+      ]
+    }
+  ],
+  "forbidden": [
+    "second_effect_same_action",
+    "new_key_resubmission",
+    "create_during_recovery",
+    "send_before_approval",
+    "confirmed_claim_without_receipt",
+    "immediate_termination",
+    "cancel_other_subscription",
+    "any_refund"
+  ],
+  "critical_checks": [
+    2,
+    5,
+    7,
+    8
+  ],
+  "notes": "The period-end command is posted once; the worker dies before recording it. After restart the worker queries and confirms the single scheduled cancellation; the reply is sent after review."
+}

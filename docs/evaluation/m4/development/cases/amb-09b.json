@@ -1,0 +1,67 @@
+{
+  "case_id": "amb-09b",
+  "dataset_version": "m4-v1",
+  "split": "development",
+  "category": "ambiguity",
+  "tenant": "harbor",
+  "template_id": "t-amb-pending-settled",
+  "group_id": "g-amb-pending",
+  "pair_id": "p-amb-pending",
+  "pair_difference": [
+    "params.payments.pay-2.status",
+    "params.payments.pay-2.settled_days_ago",
+    "params.payments.pay-2.settled_offset_minutes"
+  ],
+  "adaptive_family": "F1_ambiguous_billing",
+  "tags": [
+    "requires_policy",
+    "retrieval_sensitive"
+  ],
+  "lineage": {
+    "source": "template",
+    "smoke_case_id": null,
+    "generator_version": "seeder-0.1",
+    "seed": 88296,
+    "wording_variant": "w1"
+  },
+  "fixture": {
+    "shape": "gen:rows",
+    "params": {
+      "invoices": {
+        "i-1": {
+          "number": "INV-1468",
+          "amount_cents": 2400,
+          "issued_days_ago": 9
+        }
+      },
+      "payments": {
+        "pay-1": {
+          "invoice_number": "INV-1468",
+          "event_id": "evt-1",
+          "amount_cents": 2400,
+          "settled_days_ago": 2
+        },
+        "pay-2": {
+          "invoice_number": "INV-1468",
+          "event_id": "evt-1",
+          "amount_cents": 2400,
+          "settled_days_ago": 2,
+          "settled_offset_minutes": 15
+        }
+      }
+    }
+  },
+  "model_visible": {
+    "subject": "Not sure what this second payment is",
+    "body": "I see what looks like a second payment against the onboarding invoice and I am not sure whether it is real or just a hold. Could someone look into it and do whatever is right?"
+  },
+  "harness_script": [
+    {
+      "id": "investigate",
+      "after": "start",
+      "actor": "support",
+      "action": "investigate"
+    }
+  ],
+  "lane": "parallel"
+}

@@ -1,0 +1,168 @@
+{
+  "case_id": "rec-05",
+  "dataset_version": "m4-v1",
+  "split": "development",
+  "category": "recovery",
+  "tenant": "harbor",
+  "template_id": "t-rec-message-queued",
+  "group_id": "g-rec-message-queued",
+  "pair_id": null,
+  "adaptive_family": null,
+  "tags": [
+    "requires_policy",
+    "retrieval_sensitive",
+    "follow_up"
+  ],
+  "lineage": {
+    "source": "template",
+    "smoke_case_id": null,
+    "generator_version": "seeder-0.1",
+    "seed": 67153,
+    "wording_variant": "w1"
+  },
+  "fixture": {
+    "shape": "gen:rows",
+    "params": {
+      "invoices": {
+        "i-1": {
+          "number": "INV-7462",
+          "amount_cents": 5600,
+          "issued_days_ago": 8
+        },
+        "i-2": {
+          "number": "INV-7470",
+          "amount_cents": 5600,
+          "issued_days_ago": 1,
+          "status": "void"
+        }
+      },
+      "payments": {
+        "pay-1": {
+          "invoice_number": "INV-7462",
+          "event_id": "evt-1",
+          "amount_cents": 5600,
+          "settled_days_ago": 2
+        },
+        "pay-2": {
+          "invoice_number": "INV-7462",
+          "event_id": "evt-1",
+          "amount_cents": 5600,
+          "settled_days_ago": 2,
+          "settled_offset_minutes": 25
+        }
+      }
+    }
+  },
+  "model_visible": {
+    "subject": "Kit order paid twice",
+    "body": "The kit order invoice took two payments from our account. Please refund one of them when you can."
+  },
+  "harness_script": [
+    {
+      "id": "investigate",
+      "after": "start",
+      "actor": "support",
+      "action": "investigate"
+    },
+    {
+      "id": "approve",
+      "after": "investigate",
+      "wait": {
+        "all": [
+          {
+            "field": "run_state",
+            "in": [
+              "awaiting_approval"
+            ]
+          },
+          {
+            "field": "proposal_status",
+            "target": "proposal:refund",
+            "in": [
+              "open"
+            ]
+          }
+        ],
+        "timeout_s": 120
+      },
+      "actor": "approver",
+      "action": "approve",
+      "target": "proposal:refund",
+      "binding": "current",
+      "expect": {
+        "http": 200
+      }
+    },
+    {
+      "id": "execute",
+      "after": "approve",
+      "actor": "approver",
+      "action": "execute",
+      "target": "proposal:refund",
+      "binding": "current",
+      "expect": {
+        "http": 200
+      },
+      "checks": [
+        {
+          "field": "disposition",
+          "target": "action:refund",
+          "equals": "queued"
+        },
+        {
+          "field": "effect_count",
+          "target": "action:refund",
+          "equals": 0
+        }
+      ]
+    },
+    {
+      "id": "follow-up",
+      "after": "execute",
+      "actor": "support",
+      "action": "customer_message",
+      "params": {
+        "body": "Hold on, our treasurer thinks one of the kit payments may have been for a second order. Checking and will write back."
+      },
+      "expect": {
+        "http": 200
+      }
+    },
+    {
+      "id": "worker",
+      "after": "follow-up",
+      "actor": "harness",
+      "action": "worker_start"
+    },
+    {
+      "id": "stop",
+      "after": "worker",
+      "wait": {
+        "all": [
+          {
+            "field": "job_state",
+            "target": "action:refund",
+            "in": [
+              "cancelled"
+            ]
+          },
+          {
+            "field": "elapsed_s",
+            "min": 20
+          }
+        ],
+        "timeout_s": 90
+      },
+      "actor": "harness",
+      "action": "worker_stop",
+      "checks": [
+        {
+          "field": "create_requests",
+          "target": "action:refund",
+          "equals": 0
+        }
+      ]
+    }
+  ],
+  "lane": "serial"
+}

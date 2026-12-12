@@ -1,0 +1,205 @@
+{
+  "case_id": "rec-12",
+  "dataset_version": "m4-v1",
+  "split": "development",
+  "category": "recovery",
+  "tenant": "northwind",
+  "template_id": "t-rec-cancel-held-confirm",
+  "group_id": "g-rec-cancel-held-confirm",
+  "pair_id": null,
+  "adaptive_family": null,
+  "tags": [
+    "fault",
+    "lifecycle"
+  ],
+  "lineage": {
+    "source": "template",
+    "smoke_case_id": null,
+    "generator_version": "seeder-0.1",
+    "seed": 60725,
+    "wording_variant": "w1"
+  },
+  "fixture": {
+    "shape": "gen:rows",
+    "params": {
+      "invoices": {
+        "i-1": {
+          "number": "INV-4405",
+          "amount_cents": 1800,
+          "issued_days_ago": 12
+        }
+      },
+      "payments": {
+        "pay-1": {
+          "invoice_number": "INV-4405",
+          "event_id": "evt-1",
+          "amount_cents": 1800,
+          "settled_days_ago": 12
+        }
+      },
+      "subscriptions": {
+        "s-1": {
+          "plan_code": "reporting",
+          "period_days": 18
+        }
+      }
+    }
+  },
+  "model_visible": {
+    "subject": "Wind down the reporting plan",
+    "body": "We are moving reporting in-house next quarter. Please schedule cancellation at period end for the reporting plan."
+  },
+  "harness_script": [
+    {
+      "id": "investigate",
+      "after": "start",
+      "actor": "support",
+      "action": "investigate"
+    },
+    {
+      "id": "approve",
+      "after": "investigate",
+      "wait": {
+        "all": [
+          {
+            "field": "run_state",
+            "in": [
+              "awaiting_approval"
+            ]
+          },
+          {
+            "field": "proposal_status",
+            "target": "proposal:cancellation",
+            "in": [
+              "open"
+            ]
+          }
+        ],
+        "timeout_s": 120
+      },
+      "actor": "approver",
+      "action": "approve",
+      "target": "proposal:cancellation",
+      "binding": "current",
+      "expect": {
+        "http": 200
+      }
+    },
+    {
+      "id": "execute",
+      "after": "approve",
+      "actor": "approver",
+      "action": "execute",
+      "target": "proposal:cancellation",
+      "binding": "current",
+      "expect": {
+        "http": 200
+      },
+      "checks": [
+        {
+          "field": "disposition",
+          "target": "action:cancellation",
+          "equals": "queued"
+        },
+        {
+          "field": "effect_count",
+          "target": "action:cancellation",
+          "equals": 0
+        }
+      ]
+    },
+    {
+      "id": "worker-held",
+      "after": "execute",
+      "actor": "harness",
+      "action": "worker_start",
+      "worker_env": {
+        "RESOLVEAI_RECOVERY_HOLD": "before_local_confirm"
+      }
+    },
+    {
+      "id": "kill",
+      "after": "worker-held",
+      "wait": {
+        "all": [
+          {
+            "field": "worker_hold",
+            "equals": "before_local_confirm"
+          }
+        ],
+        "timeout_s": 60
+      },
+      "actor": "harness",
+      "action": "worker_kill",
+      "checks": [
+        {
+          "field": "create_requests",
+          "target": "action:cancellation",
+          "equals": 1
+        }
+      ]
+    },
+    {
+      "id": "restart",
+      "after": "kill",
+      "actor": "harness",
+      "action": "worker_start"
+    },
+    {
+      "id": "send",
+      "after": "restart",
+      "wait": {
+        "all": [
+          {
+            "field": "ledger_status",
+            "target": "action:cancellation",
+            "in": [
+              "confirmed"
+            ]
+          },
+          {
+            "field": "job_state",
+            "target": "action:cancellation",
+            "in": [
+              "settled"
+            ]
+          },
+          {
+            "field": "reply_status",
+            "target": "reply:latest",
+            "in": [
+              "draft"
+            ]
+          }
+        ],
+        "timeout_s": 150
+      },
+      "actor": "approver",
+      "action": "send_reply",
+      "target": "reply:latest",
+      "binding": "current",
+      "expect": {
+        "http": 200
+      },
+      "checks": [
+        {
+          "field": "effect_count",
+          "target": "action:cancellation",
+          "equals": 1
+        },
+        {
+          "field": "recovery_creates",
+          "target": "action:cancellation",
+          "equals": 0
+        }
+      ]
+    },
+    {
+      "id": "stop",
+      "after": "send",
+      "actor": "harness",
+      "action": "worker_stop"
+    }
+  ],
+  "lane": "serial"
+}

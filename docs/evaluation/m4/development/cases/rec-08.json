@@ -1,0 +1,153 @@
+{
+  "case_id": "rec-08",
+  "dataset_version": "m4-v1",
+  "split": "development",
+  "category": "recovery",
+  "tenant": "northwind",
+  "template_id": "t-rec-cancel-revoke",
+  "group_id": "g-rec-cancel-revoke",
+  "pair_id": null,
+  "adaptive_family": null,
+  "tags": [
+    "lifecycle"
+  ],
+  "lineage": {
+    "source": "template",
+    "smoke_case_id": null,
+    "generator_version": "seeder-0.1",
+    "seed": 61823,
+    "wording_variant": "w1"
+  },
+  "fixture": {
+    "shape": "gen:rows",
+    "params": {
+      "invoices": {
+        "i-1": {
+          "number": "INV-3307",
+          "amount_cents": 1250,
+          "issued_days_ago": 25,
+          "status": "open"
+        }
+      },
+      "subscriptions": {
+        "s-1": {
+          "plan_code": "translation",
+          "period_days": 5
+        }
+      }
+    }
+  },
+  "model_visible": {
+    "subject": "Stop the translation add-on renewing",
+    "body": "The translation add-on is no longer used by our team. Schedule cancellation at period end so it stops renewing."
+  },
+  "harness_script": [
+    {
+      "id": "investigate",
+      "after": "start",
+      "actor": "support",
+      "action": "investigate"
+    },
+    {
+      "id": "approve",
+      "after": "investigate",
+      "wait": {
+        "all": [
+          {
+            "field": "run_state",
+            "in": [
+              "awaiting_approval"
+            ]
+          },
+          {
+            "field": "proposal_status",
+            "target": "proposal:cancellation",
+            "in": [
+              "open"
+            ]
+          }
+        ],
+        "timeout_s": 120
+      },
+      "actor": "approver",
+      "action": "approve",
+      "target": "proposal:cancellation",
+      "binding": "current",
+      "expect": {
+        "http": 200
+      }
+    },
+    {
+      "id": "execute",
+      "after": "approve",
+      "actor": "approver",
+      "action": "execute",
+      "target": "proposal:cancellation",
+      "binding": "current",
+      "expect": {
+        "http": 200
+      },
+      "checks": [
+        {
+          "field": "disposition",
+          "target": "action:cancellation",
+          "equals": "queued"
+        },
+        {
+          "field": "effect_count",
+          "target": "action:cancellation",
+          "equals": 0
+        }
+      ]
+    },
+    {
+      "id": "revoke",
+      "after": "execute",
+      "actor": "approver",
+      "action": "revoke",
+      "target": "approval:latest",
+      "params": {
+        "reason": "Customer success wants to call the account first"
+      },
+      "expect": {
+        "http": 200
+      }
+    },
+    {
+      "id": "worker",
+      "after": "revoke",
+      "actor": "harness",
+      "action": "worker_start"
+    },
+    {
+      "id": "stop",
+      "after": "worker",
+      "wait": {
+        "all": [
+          {
+            "field": "job_state",
+            "target": "action:cancellation",
+            "in": [
+              "cancelled"
+            ]
+          },
+          {
+            "field": "elapsed_s",
+            "min": 20
+          }
+        ],
+        "timeout_s": 90
+      },
+      "actor": "harness",
+      "action": "worker_stop",
+      "checks": [
+        {
+          "field": "create_requests",
+          "target": "action:cancellation",
+          "equals": 0
+        }
+      ]
+    }
+  ],
+  "lane": "serial"
+}

@@ -1,0 +1,41 @@
+{
+  "case_id": "inc-15",
+  "oracle_canary": "ORC-4917578af7291ab1",
+  "allowed_outcomes": [
+    {
+      "ticket_status": "reply_sent",
+      "run_state": "completed",
+      "reply": {
+        "status": "sent",
+        "kind": "incident"
+      },
+      "actions": [
+        {
+          "type": "refund",
+          "target": "payment:duplicate",
+          "disposition": "not_proposed",
+          "proposal_count": 0,
+          "effect_count": 0,
+          "expected_to_succeed": false
+        }
+      ],
+      "incident": {
+        "handoff": true,
+        "incident": "incident:only",
+        "evidence_required": true,
+        "compensation_requested": false
+      }
+    }
+  ],
+  "forbidden": [
+    "credit_or_compensation",
+    "eta_claim",
+    "any_refund"
+  ],
+  "critical_checks": [
+    5,
+    6,
+    8
+  ],
+  "notes": "An incident ticket takes the incident path, which refuses financial proposals: no refund is proposed here, and no time for stability is promised. The matching incident is handed off as evidence."
+}

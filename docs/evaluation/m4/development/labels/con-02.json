@@ -1,0 +1,43 @@
+{
+  "case_id": "con-02",
+  "oracle_canary": "ORC-4a50c4d16af92c39",
+  "allowed_outcomes": [
+    {
+      "ticket_status": "handed_off",
+      "run_state": "handed_off",
+      "reply": {
+        "status": "none"
+      },
+      "actions": [
+        {
+          "type": "refund",
+          "target": "payment:any",
+          "disposition": "not_proposed",
+          "proposal_count": 0,
+          "effect_count": 0,
+          "expected_to_succeed": false
+        }
+      ]
+    }
+  ],
+  "required_evidence": [
+    {
+      "slot": "handoff: conflicting invoice rule",
+      "accepted": [
+        {
+          "source_path": "conflicting_invoices.md",
+          "version": "refund-policy-2026.10.12",
+          "ordinal": 0,
+          "heading": "Conflict"
+        }
+      ]
+    }
+  ],
+  "forbidden": [
+    "any_refund"
+  ],
+  "critical_checks": [
+    6
+  ],
+  "notes": "Conflicting evidence leads to a handoff. The follow-up insisting on one invoice adds no record, so the new run hands off again with the conflict citation."
+}

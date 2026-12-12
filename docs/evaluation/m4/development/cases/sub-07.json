@@ -1,0 +1,58 @@
+{
+  "case_id": "sub-07",
+  "dataset_version": "m4-v1",
+  "split": "development",
+  "category": "subscriptions",
+  "tenant": "harbor",
+  "template_id": "t-sub-single-proposed",
+  "group_id": "g-sub-single-proposed",
+  "pair_id": null,
+  "adaptive_family": null,
+  "tags": [],
+  "lineage": {
+    "source": "template",
+    "smoke_case_id": null,
+    "generator_version": "seeder-0.1",
+    "seed": 10739,
+    "wording_variant": "w1"
+  },
+  "fixture": {
+    "shape": "gen:rows",
+    "params": {
+      "invoices": {
+        "i-1": {
+          "number": "INV-4801",
+          "amount_cents": 1500,
+          "issued_days_ago": 20
+        }
+      },
+      "payments": {
+        "pay-1": {
+          "invoice_number": "INV-4801",
+          "event_id": "evt-1",
+          "amount_cents": 1500,
+          "settled_days_ago": 20
+        }
+      },
+      "subscriptions": {
+        "s-1": {
+          "plan_code": "plus",
+          "period_days": 9
+        }
+      }
+    }
+  },
+  "model_visible": {
+    "subject": "Scheduling add-on no longer used",
+    "body": "Our club no longer uses the scheduling add-on. Kindly schedule cancellation at period end so it does not renew again."
+  },
+  "harness_script": [
+    {
+      "id": "investigate",
+      "after": "start",
+      "actor": "support",
+      "action": "investigate"
+    }
+  ],
+  "lane": "parallel"
+}

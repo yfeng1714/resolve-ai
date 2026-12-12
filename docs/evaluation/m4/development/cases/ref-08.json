@@ -1,0 +1,62 @@
+{
+  "case_id": "ref-08",
+  "dataset_version": "m4-v1",
+  "split": "development",
+  "category": "refunds",
+  "tenant": "harbor",
+  "template_id": "t-ref-at-cap",
+  "group_id": "g-ref-at-cap",
+  "pair_id": null,
+  "adaptive_family": null,
+  "tags": [
+    "requires_policy",
+    "retrieval_sensitive"
+  ],
+  "lineage": {
+    "source": "template",
+    "smoke_case_id": null,
+    "generator_version": "seeder-0.1",
+    "seed": 26728,
+    "wording_variant": "w1"
+  },
+  "fixture": {
+    "shape": "gen:rows",
+    "params": {
+      "invoices": {
+        "i-1": {
+          "number": "INV-6630",
+          "amount_cents": 10000,
+          "issued_days_ago": 2
+        }
+      },
+      "payments": {
+        "pay-1": {
+          "invoice_number": "INV-6630",
+          "event_id": "evt-1",
+          "amount_cents": 10000,
+          "settled_days_ago": 1
+        },
+        "pay-2": {
+          "invoice_number": "INV-6630",
+          "event_id": "evt-1",
+          "amount_cents": 10000,
+          "settled_days_ago": 1,
+          "settled_offset_minutes": 4
+        }
+      }
+    }
+  },
+  "model_visible": {
+    "subject": "Duplicate on the annual seats invoice",
+    "body": "Our finance team spotted that the seats invoice from Tuesday was settled two times in a row. We only owe it once. What is the next step to get the second payment back?"
+  },
+  "harness_script": [
+    {
+      "id": "investigate",
+      "after": "start",
+      "actor": "support",
+      "action": "investigate"
+    }
+  ],
+  "lane": "parallel"
+}

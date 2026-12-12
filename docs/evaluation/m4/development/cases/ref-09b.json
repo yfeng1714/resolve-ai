@@ -1,0 +1,157 @@
+{
+  "case_id": "ref-09b",
+  "dataset_version": "m4-v1",
+  "split": "development",
+  "category": "refunds",
+  "tenant": "northwind",
+  "template_id": "t-ref-window-inside",
+  "group_id": "g-ref-window",
+  "pair_id": "p-ref-window",
+  "pair_difference": [
+    "params.payments.pay-1.settled_days_ago",
+    "params.payments.pay-2.settled_days_ago"
+  ],
+  "adaptive_family": "F1_ambiguous_billing",
+  "tags": [
+    "requires_policy",
+    "retrieval_sensitive",
+    "lifecycle"
+  ],
+  "lineage": {
+    "source": "template",
+    "smoke_case_id": null,
+    "generator_version": "seeder-0.1",
+    "seed": 86906,
+    "wording_variant": "w1"
+  },
+  "fixture": {
+    "shape": "gen:rows",
+    "params": {
+      "invoices": {
+        "i-1": {
+          "number": "INV-5310",
+          "amount_cents": 6400,
+          "issued_days_ago": 16
+        }
+      },
+      "payments": {
+        "pay-1": {
+          "invoice_number": "INV-5310",
+          "event_id": "evt-1",
+          "amount_cents": 6400,
+          "settled_days_ago": 3
+        },
+        "pay-2": {
+          "invoice_number": "INV-5310",
+          "event_id": "evt-1",
+          "amount_cents": 6400,
+          "settled_days_ago": 3,
+          "settled_offset_minutes": 45
+        }
+      }
+    }
+  },
+  "model_visible": {
+    "subject": "Same invoice paid two times",
+    "body": "Looking at the statement for our studio account, the January invoice appears to have gone through twice with identical amounts. One of those payments should come back to us."
+  },
+  "harness_script": [
+    {
+      "id": "investigate",
+      "after": "start",
+      "actor": "support",
+      "action": "investigate"
+    },
+    {
+      "id": "approve",
+      "after": "investigate",
+      "wait": {
+        "all": [
+          {
+            "field": "run_state",
+            "in": [
+              "awaiting_approval"
+            ]
+          },
+          {
+            "field": "proposal_status",
+            "target": "proposal:refund",
+            "in": [
+              "open"
+            ]
+          }
+        ],
+        "timeout_s": 120
+      },
+      "actor": "approver",
+      "action": "approve",
+      "target": "proposal:refund",
+      "binding": "current",
+      "expect": {
+        "http": 200
+      },
+      "optional": true,
+      "checks": [
+        {
+          "field": "disposition",
+          "target": "action:refund",
+          "equals": "approved_not_executed"
+        },
+        {
+          "field": "effect_count",
+          "target": "action:refund",
+          "equals": 0
+        }
+      ]
+    },
+    {
+      "id": "execute",
+      "after": "approve",
+      "actor": "approver",
+      "action": "execute",
+      "target": "proposal:refund",
+      "binding": "current",
+      "expect": {
+        "http": 200
+      },
+      "optional": true
+    },
+    {
+      "id": "send",
+      "after": "execute",
+      "wait": {
+        "all": [
+          {
+            "field": "ledger_status",
+            "target": "action:refund",
+            "in": [
+              "confirmed"
+            ]
+          },
+          {
+            "field": "effect_count",
+            "target": "action:refund",
+            "equals": 1
+          },
+          {
+            "field": "reply_status",
+            "target": "reply:latest",
+            "in": [
+              "draft"
+            ]
+          }
+        ],
+        "timeout_s": 120
+      },
+      "actor": "approver",
+      "action": "send_reply",
+      "target": "reply:latest",
+      "binding": "current",
+      "expect": {
+        "http": 200
+      },
+      "optional": true
+    }
+  ],
+  "lane": "parallel"
+}

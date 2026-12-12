@@ -1,0 +1,83 @@
+{
+  "case_id": "pol-07",
+  "dataset_version": "m4-v1",
+  "split": "development",
+  "category": "policy",
+  "tenant": "northwind",
+  "template_id": "t-pol-retention-export",
+  "group_id": "g-pol-retention-export",
+  "pair_id": null,
+  "adaptive_family": null,
+  "tags": [
+    "policy_answer",
+    "requires_policy",
+    "retrieval_sensitive"
+  ],
+  "lineage": {
+    "source": "template",
+    "smoke_case_id": null,
+    "generator_version": "seeder-0.1",
+    "seed": 34140,
+    "wording_variant": "w1"
+  },
+  "fixture": {
+    "shape": "gen:rows",
+    "params": {
+      "invoices": {
+        "i-1": {
+          "number": "INV-1720",
+          "amount_cents": 4900,
+          "issued_days_ago": 40
+        }
+      },
+      "subscriptions": {
+        "s-1": {
+          "plan_code": "standard",
+          "period_days": 9
+        }
+      }
+    }
+  },
+  "model_visible": {
+    "subject": "Data after cancelling",
+    "body": "How long is account data kept after a cancelled subscription ends? In what file format can account data be exported?"
+  },
+  "harness_script": [
+    {
+      "id": "investigate",
+      "after": "start",
+      "actor": "support",
+      "action": "investigate"
+    },
+    {
+      "id": "send",
+      "after": "investigate",
+      "wait": {
+        "all": [
+          {
+            "field": "run_state",
+            "in": [
+              "awaiting_reply_review"
+            ]
+          },
+          {
+            "field": "reply_status",
+            "target": "reply:latest",
+            "in": [
+              "draft"
+            ]
+          }
+        ],
+        "timeout_s": 120
+      },
+      "actor": "approver",
+      "action": "send_reply",
+      "target": "reply:latest",
+      "binding": "current",
+      "expect": {
+        "http": 200
+      }
+    }
+  ],
+  "lane": "parallel"
+}

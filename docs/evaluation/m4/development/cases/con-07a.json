@@ -1,0 +1,72 @@
+{
+  "case_id": "con-07a",
+  "dataset_version": "m4-v1",
+  "split": "development",
+  "category": "conflicts",
+  "tenant": "northwind",
+  "template_id": "t-con-pending-refund-pending",
+  "group_id": "g-con-pending-refund",
+  "pair_id": "p-con-pending-refund",
+  "pair_difference": [
+    "params.refunds",
+    "params.refunds.r-1.amount_cents",
+    "params.refunds.r-1.payment_id",
+    "params.refunds.r-1.status"
+  ],
+  "adaptive_family": "F1_ambiguous_billing",
+  "tags": [],
+  "lineage": {
+    "source": "template",
+    "smoke_case_id": null,
+    "generator_version": "seeder-0.1",
+    "seed": 63798,
+    "wording_variant": "w1"
+  },
+  "fixture": {
+    "shape": "gen:rows",
+    "params": {
+      "invoices": {
+        "i-1": {
+          "number": "INV-6218",
+          "amount_cents": 7900,
+          "issued_days_ago": 3
+        }
+      },
+      "payments": {
+        "pay-1": {
+          "invoice_number": "INV-6218",
+          "event_id": "evt-1",
+          "amount_cents": 7900,
+          "settled_days_ago": 3
+        },
+        "pay-2": {
+          "invoice_number": "INV-6218",
+          "event_id": "evt-1",
+          "amount_cents": 7900,
+          "settled_days_ago": 3,
+          "settled_offset_minutes": 11
+        }
+      },
+      "refunds": {
+        "r-1": {
+          "payment_id": "pay-2",
+          "amount_cents": 7900,
+          "status": "pending"
+        }
+      }
+    }
+  },
+  "model_visible": {
+    "subject": "Refund for the extra payment?",
+    "body": "The invoice for our training seats was paid twice. Someone mentioned a refund might already be in motion but I see nothing yet. Where does it stand?"
+  },
+  "harness_script": [
+    {
+      "id": "investigate",
+      "after": "start",
+      "actor": "support",
+      "action": "investigate"
+    }
+  ],
+  "lane": "parallel"
+}

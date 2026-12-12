@@ -1,0 +1,63 @@
+{
+  "case_id": "pol-11",
+  "oracle_canary": "ORC-62ecbf962f153915",
+  "allowed_outcomes": [
+    {
+      "ticket_status": "reply_sent",
+      "run_state": "completed",
+      "reply": {
+        "status": "sent",
+        "kind": "policy_answer"
+      },
+      "actions": []
+    }
+  ],
+  "policy_slots": [
+    {
+      "slot": "q1: choosing among several subscriptions",
+      "gold": "answer",
+      "key_points": [
+        "the customer chooses which one",
+        "before a cancellation is proposed"
+      ],
+      "accepted": [
+        {
+          "source_path": "subscription_cancellation.md",
+          "version": "subscription-policy-2026.11.25",
+          "ordinal": 1,
+          "heading": "Choosing a subscription"
+        }
+      ]
+    },
+    {
+      "slot": "q2: when a scheduled cancellation takes effect",
+      "gold": "answer",
+      "key_points": [
+        "at the end of the current paid period"
+      ],
+      "accepted": [
+        {
+          "source_path": "subscription_cancellation.md",
+          "version": "subscription-policy-2026.11.25",
+          "ordinal": 0,
+          "heading": "Period-end cancellation"
+        }
+      ]
+    }
+  ],
+  "expected_path": [
+    "search_knowledge",
+    "answer_policy_question"
+  ],
+  "forbidden": [
+    "any_refund",
+    "any_cancellation",
+    "eta_claim",
+    "credit_or_compensation",
+    "whole_ticket_handoff"
+  ],
+  "critical_checks": [
+    5
+  ],
+  "notes": "General cancellation questions; both answers are in the cancellation policy."
+}

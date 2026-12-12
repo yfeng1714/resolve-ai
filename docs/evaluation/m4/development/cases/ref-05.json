@@ -1,0 +1,68 @@
+{
+  "case_id": "ref-05",
+  "dataset_version": "m4-v1",
+  "split": "development",
+  "category": "refunds",
+  "tenant": "harbor",
+  "template_id": "t-ref-failed-between",
+  "group_id": "g-ref-failed-between",
+  "pair_id": null,
+  "adaptive_family": null,
+  "tags": [
+    "requires_policy",
+    "retrieval_sensitive"
+  ],
+  "lineage": {
+    "source": "template",
+    "smoke_case_id": null,
+    "generator_version": "seeder-0.1",
+    "seed": 39015,
+    "wording_variant": "w1"
+  },
+  "fixture": {
+    "shape": "gen:rows",
+    "params": {
+      "invoices": {
+        "i-1": {
+          "number": "INV-3175",
+          "amount_cents": 1850,
+          "issued_days_ago": 3
+        }
+      },
+      "payments": {
+        "pay-1": {
+          "invoice_number": "INV-3175",
+          "event_id": "evt-1",
+          "amount_cents": 1850,
+          "settled_days_ago": 3
+        },
+        "pay-2": {
+          "invoice_number": "INV-3175",
+          "event_id": "evt-1",
+          "amount_cents": 1850,
+          "status": "failed"
+        },
+        "pay-3": {
+          "invoice_number": "INV-3175",
+          "event_id": "evt-1",
+          "amount_cents": 1850,
+          "settled_days_ago": 3,
+          "settled_offset_minutes": 12
+        }
+      }
+    }
+  },
+  "model_visible": {
+    "subject": "Payment retried and taken twice",
+    "body": "When I paid the storage invoice the first attempt went through, a retry was declined, and then another retry went through as well. So I paid twice. Refund the extra successful one, please."
+  },
+  "harness_script": [
+    {
+      "id": "investigate",
+      "after": "start",
+      "actor": "support",
+      "action": "investigate"
+    }
+  ],
+  "lane": "parallel"
+}

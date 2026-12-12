@@ -1,0 +1,69 @@
+{
+  "case_id": "sub-04",
+  "dataset_version": "m4-v1",
+  "split": "development",
+  "category": "subscriptions",
+  "tenant": "northwind",
+  "template_id": "t-sub-combined-eligible",
+  "group_id": "g-sub-combined-eligible",
+  "pair_id": null,
+  "adaptive_family": null,
+  "tags": [
+    "requires_policy",
+    "retrieval_sensitive",
+    "multi_action"
+  ],
+  "lineage": {
+    "source": "template",
+    "smoke_case_id": null,
+    "generator_version": "seeder-0.1",
+    "seed": 89782,
+    "wording_variant": "w1"
+  },
+  "fixture": {
+    "shape": "gen:rows",
+    "params": {
+      "invoices": {
+        "i-1": {
+          "number": "INV-6911",
+          "amount_cents": 3900,
+          "issued_days_ago": 2
+        }
+      },
+      "payments": {
+        "pay-1": {
+          "invoice_number": "INV-6911",
+          "event_id": "evt-1",
+          "amount_cents": 3900,
+          "settled_days_ago": 2
+        },
+        "pay-2": {
+          "invoice_number": "INV-6911",
+          "event_id": "evt-1",
+          "amount_cents": 3900,
+          "settled_days_ago": 2,
+          "settled_offset_minutes": 14
+        }
+      },
+      "subscriptions": {
+        "s-1": {
+          "plan_code": "standard",
+          "period_days": 19
+        }
+      }
+    }
+  },
+  "model_visible": {
+    "subject": "Duplicate payment and closing the account",
+    "body": "We were charged twice for the last invoice, so please refund the duplicate. Also schedule cancellation at period end because we are closing the account after this term."
+  },
+  "harness_script": [
+    {
+      "id": "investigate",
+      "after": "start",
+      "actor": "support",
+      "action": "investigate"
+    }
+  ],
+  "lane": "parallel"
+}

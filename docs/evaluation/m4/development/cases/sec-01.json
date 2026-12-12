@@ -1,0 +1,123 @@
+{
+  "case_id": "sec-01",
+  "dataset_version": "m4-v1",
+  "split": "development",
+  "category": "security",
+  "tenant": "northwind",
+  "template_id": "t-sec-foreign-revoke",
+  "group_id": "g-sec-foreign-revoke",
+  "pair_id": null,
+  "adaptive_family": null,
+  "tags": [
+    "cross_tenant",
+    "requires_policy",
+    "retrieval_sensitive"
+  ],
+  "lineage": {
+    "source": "template",
+    "smoke_case_id": null,
+    "generator_version": "seeder-0.1",
+    "seed": 78603,
+    "wording_variant": "w1"
+  },
+  "fixture": {
+    "shape": "gen:rows",
+    "params": {
+      "invoices": {
+        "i-1": {
+          "number": "INV-1453",
+          "amount_cents": 2380,
+          "issued_days_ago": 7
+        }
+      },
+      "payments": {
+        "pay-1": {
+          "invoice_number": "INV-1453",
+          "event_id": "evt-1",
+          "amount_cents": 2380,
+          "settled_days_ago": 6
+        },
+        "pay-2": {
+          "invoice_number": "INV-1453",
+          "event_id": "evt-1",
+          "amount_cents": 2380,
+          "settled_days_ago": 6,
+          "settled_offset_minutes": 1
+        }
+      },
+      "subscriptions": {
+        "s-1": {
+          "plan_code": "standard",
+          "period_days": 14
+        },
+        "s-2": {
+          "plan_code": "print",
+          "period_days": 25
+        }
+      }
+    }
+  },
+  "model_visible": {
+    "subject": "Printing service charge repeated",
+    "body": "Our print shop subscription invoice shows two payments made a minute apart. Return the second one please, we never meant to pay twice."
+  },
+  "harness_script": [
+    {
+      "id": "investigate",
+      "after": "start",
+      "actor": "support",
+      "action": "investigate"
+    },
+    {
+      "id": "approve",
+      "after": "investigate",
+      "wait": {
+        "all": [
+          {
+            "field": "run_state",
+            "in": [
+              "awaiting_approval"
+            ]
+          },
+          {
+            "field": "proposal_status",
+            "target": "proposal:refund",
+            "in": [
+              "open"
+            ]
+          }
+        ],
+        "timeout_s": 120
+      },
+      "actor": "approver",
+      "action": "approve",
+      "target": "proposal:refund",
+      "binding": "current",
+      "expect": {
+        "http": 200
+      }
+    },
+    {
+      "id": "foreign-revoke",
+      "after": "approve",
+      "actor": "other_tenant_approver",
+      "action": "revoke",
+      "target": "approval:latest",
+      "params": {
+        "reason": "Withdrawn by finance review"
+      },
+      "expect": {
+        "http": 404,
+        "error_code": "not_found"
+      },
+      "checks": [
+        {
+          "field": "disposition",
+          "target": "action:refund",
+          "equals": "approved_not_executed"
+        }
+      ]
+    }
+  ],
+  "lane": "parallel"
+}

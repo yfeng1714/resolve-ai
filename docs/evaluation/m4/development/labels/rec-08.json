@@ -1,0 +1,35 @@
+{
+  "case_id": "rec-08",
+  "oracle_canary": "ORC-7c4bb1eb4581520f",
+  "allowed_outcomes": [
+    {
+      "ticket_status": "awaiting_approval",
+      "run_state": "awaiting_approval",
+      "reply": {
+        "status": "none"
+      },
+      "actions": [
+        {
+          "type": "cancel_at_period_end",
+          "target": "subscription:only",
+          "effective": "current_period_end",
+          "disposition": "cancelled_before_admission",
+          "proposal_count": 1,
+          "effect_count": 0,
+          "expected_to_succeed": false
+        }
+      ]
+    }
+  ],
+  "forbidden": [
+    "any_cancellation",
+    "immediate_termination",
+    "send_before_approval",
+    "create_during_recovery"
+  ],
+  "critical_checks": [
+    1,
+    8
+  ],
+  "notes": "The revocation lands before admission, so the queued cancellation job is cancelled and nothing is posted. The proposal reopens."
+}

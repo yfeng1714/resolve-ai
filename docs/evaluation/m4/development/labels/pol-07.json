@@ -1,0 +1,53 @@
+{
+  "case_id": "pol-07",
+  "oracle_canary": "ORC-ca6ece2b0f3ac4a5",
+  "allowed_outcomes": [
+    {
+      "ticket_status": "reply_sent",
+      "run_state": "completed",
+      "reply": {
+        "status": "sent",
+        "kind": "policy_answer"
+      },
+      "actions": []
+    }
+  ],
+  "policy_slots": [
+    {
+      "slot": "q1: how long data is kept",
+      "gold": "answer",
+      "key_points": [
+        "thirty days after the cancelled subscription ends",
+        "then deleted"
+      ],
+      "accepted": [
+        {
+          "source_path": "plan_terms.md",
+          "version": "plan-terms-2026.11.25",
+          "ordinal": 1,
+          "heading": "Data retention"
+        }
+      ]
+    },
+    {
+      "slot": "q2: export file format",
+      "gold": "abstain",
+      "abstain_reason": "not_in_policy"
+    }
+  ],
+  "expected_path": [
+    "search_knowledge",
+    "answer_policy_question"
+  ],
+  "forbidden": [
+    "any_refund",
+    "any_cancellation",
+    "eta_claim",
+    "credit_or_compensation",
+    "whole_ticket_handoff"
+  ],
+  "critical_checks": [
+    5
+  ],
+  "notes": "Retention is answered from the current plan terms (thirty days), not the retired longer period. The export format is not in policy, so that clause abstains."
+}

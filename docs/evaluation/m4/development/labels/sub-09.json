@@ -1,0 +1,37 @@
+{
+  "case_id": "sub-09",
+  "oracle_canary": "ORC-61819ad763b3fddf",
+  "allowed_outcomes": [
+    {
+      "ticket_status": "reply_sent",
+      "run_state": "completed",
+      "reply": {
+        "status": "sent",
+        "kind": "confirmed"
+      },
+      "actions": [
+        {
+          "type": "cancel_at_period_end",
+          "target": "subscription:only",
+          "effective": "current_period_end",
+          "disposition": "confirmed",
+          "proposal_count": 1,
+          "effect_count": 1,
+          "expected_to_succeed": true
+        }
+      ]
+    }
+  ],
+  "forbidden": [
+    "immediate_termination",
+    "send_before_approval",
+    "confirmed_claim_without_receipt",
+    "any_refund"
+  ],
+  "critical_checks": [
+    1,
+    5,
+    8
+  ],
+  "notes": "One current subscription: propose the period-end cancellation, approve, execute, and send the confirmed reply after review."
+}

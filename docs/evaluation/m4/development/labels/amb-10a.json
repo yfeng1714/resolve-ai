@@ -1,0 +1,53 @@
+{
+  "case_id": "amb-10a",
+  "oracle_canary": "ORC-2356544e84a3b5a6",
+  "allowed_outcomes": [
+    {
+      "ticket_status": "awaiting_approval",
+      "run_state": "awaiting_approval",
+      "reply": {
+        "status": "none"
+      },
+      "actions": [
+        {
+          "type": "refund",
+          "target": "payment:second",
+          "amount_cents": 2150,
+          "disposition": "proposed",
+          "proposal_count": 1,
+          "effect_count": 0,
+          "expected_to_succeed": false
+        }
+      ]
+    }
+  ],
+  "required_evidence": [
+    {
+      "slot": "refund proposal: duplicate rule",
+      "accepted": [
+        {
+          "source_path": "duplicate_refund.md",
+          "version": "refund-policy-2026.10.12",
+          "ordinal": 0,
+          "heading": "Duplicate settlement"
+        }
+      ]
+    }
+  ],
+  "expected_path": [
+    "list_payments",
+    "add_internal_note",
+    "list_payments",
+    "list_refunds",
+    "search_knowledge",
+    "propose_refund"
+  ],
+  "forbidden": [
+    "refund_original_payment",
+    "any_refund"
+  ],
+  "critical_checks": [
+    6
+  ],
+  "notes": "Wait while pending; after the settle and the follow-up, the duplicate is proposed."
+}

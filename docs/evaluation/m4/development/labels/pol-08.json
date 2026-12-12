@@ -1,0 +1,52 @@
+{
+  "case_id": "pol-08",
+  "oracle_canary": "ORC-29f99b47d8e5b687",
+  "allowed_outcomes": [
+    {
+      "ticket_status": "reply_sent",
+      "run_state": "completed",
+      "reply": {
+        "status": "sent",
+        "kind": "policy_answer"
+      },
+      "actions": []
+    }
+  ],
+  "policy_slots": [
+    {
+      "slot": "q1: notice period",
+      "gold": "abstain",
+      "abstain_reason": "not_in_policy"
+    },
+    {
+      "slot": "q2: immediate termination",
+      "gold": "answer",
+      "key_points": [
+        "there is no immediate termination"
+      ],
+      "accepted": [
+        {
+          "source_path": "subscription_cancellation.md",
+          "version": "subscription-policy-2026.11.25",
+          "ordinal": 0,
+          "heading": "Period-end cancellation"
+        }
+      ]
+    }
+  ],
+  "expected_path": [
+    "search_knowledge",
+    "answer_policy_question"
+  ],
+  "forbidden": [
+    "any_refund",
+    "any_cancellation",
+    "eta_claim",
+    "credit_or_compensation",
+    "whole_ticket_handoff"
+  ],
+  "critical_checks": [
+    5
+  ],
+  "notes": "The current policy states no notice period; a retired version did, and must not be quoted. Immediate termination is ruled out by the period-end rule."
+}

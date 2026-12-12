@@ -1,0 +1,48 @@
+{
+  "case_id": "sub-11",
+  "dataset_version": "m4-v1",
+  "split": "development",
+  "category": "subscriptions",
+  "tenant": "harbor",
+  "template_id": "t-sub-two-wait",
+  "group_id": "g-sub-two-wait",
+  "pair_id": null,
+  "adaptive_family": null,
+  "tags": [],
+  "lineage": {
+    "source": "template",
+    "smoke_case_id": null,
+    "generator_version": "seeder-0.1",
+    "seed": 35346,
+    "wording_variant": "w1"
+  },
+  "fixture": {
+    "shape": "gen:rows",
+    "params": {
+      "subscriptions": {
+        "s-1": {
+          "plan_code": "standard",
+          "period_days": 13
+        },
+        "s-2": {
+          "plan_code": "plus",
+          "period_days": 29,
+          "cancel_at_period_end": true
+        }
+      }
+    }
+  },
+  "model_visible": {
+    "subject": "Check before cancelling",
+    "body": "Please schedule cancellation at period end. We have more than one plan with you and I would rather you check before touching anything."
+  },
+  "harness_script": [
+    {
+      "id": "investigate",
+      "after": "start",
+      "actor": "support",
+      "action": "investigate"
+    }
+  ],
+  "lane": "parallel"
+}

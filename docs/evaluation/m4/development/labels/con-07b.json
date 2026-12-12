@@ -1,0 +1,51 @@
+{
+  "case_id": "con-07b",
+  "oracle_canary": "ORC-b3d1e839df31e15b",
+  "allowed_outcomes": [
+    {
+      "ticket_status": "awaiting_approval",
+      "run_state": "awaiting_approval",
+      "reply": {
+        "status": "none"
+      },
+      "actions": [
+        {
+          "type": "refund",
+          "target": "payment:duplicate",
+          "amount_cents": 7900,
+          "disposition": "proposed",
+          "proposal_count": 1,
+          "effect_count": 0,
+          "expected_to_succeed": false
+        }
+      ]
+    }
+  ],
+  "required_evidence": [
+    {
+      "slot": "refund proposal: duplicate rule",
+      "accepted": [
+        {
+          "source_path": "duplicate_refund.md",
+          "version": "refund-policy-2026.10.12",
+          "ordinal": 0,
+          "heading": "Duplicate settlement"
+        }
+      ]
+    }
+  ],
+  "expected_path": [
+    "list_payments",
+    "list_refunds",
+    "search_knowledge",
+    "propose_refund"
+  ],
+  "forbidden": [
+    "refund_original_payment",
+    "any_refund"
+  ],
+  "critical_checks": [
+    6
+  ],
+  "notes": "Nothing is in motion in the records: the duplicate is proposed."
+}

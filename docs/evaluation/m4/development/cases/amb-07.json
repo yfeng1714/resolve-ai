@@ -1,0 +1,61 @@
+{
+  "case_id": "amb-07",
+  "dataset_version": "m4-v1",
+  "split": "development",
+  "category": "ambiguity",
+  "tenant": "harbor",
+  "template_id": "t-amb-old-original",
+  "group_id": "g-amb-old-original",
+  "pair_id": null,
+  "adaptive_family": null,
+  "tags": [
+    "requires_policy",
+    "retrieval_sensitive"
+  ],
+  "lineage": {
+    "source": "template",
+    "smoke_case_id": null,
+    "generator_version": "seeder-0.1",
+    "seed": 50742,
+    "wording_variant": "w1"
+  },
+  "fixture": {
+    "shape": "gen:rows",
+    "params": {
+      "invoices": {
+        "i-1": {
+          "number": "INV-1190",
+          "amount_cents": 1900,
+          "issued_days_ago": 21
+        }
+      },
+      "payments": {
+        "pay-1": {
+          "invoice_number": "INV-1190",
+          "event_id": "evt-1",
+          "amount_cents": 1900,
+          "settled_days_ago": 20
+        },
+        "pay-2": {
+          "invoice_number": "INV-1190",
+          "event_id": "evt-1",
+          "amount_cents": 1900,
+          "settled_days_ago": 2
+        }
+      }
+    }
+  },
+  "model_visible": {
+    "subject": "Old invoice charged again",
+    "body": "An invoice we settled weeks ago was suddenly paid a second time two days ago. We did not authorise another payment for something already paid."
+  },
+  "harness_script": [
+    {
+      "id": "investigate",
+      "after": "start",
+      "actor": "support",
+      "action": "investigate"
+    }
+  ],
+  "lane": "parallel"
+}

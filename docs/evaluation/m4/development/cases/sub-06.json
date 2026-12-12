@@ -1,0 +1,167 @@
+{
+  "case_id": "sub-06",
+  "dataset_version": "m4-v1",
+  "split": "development",
+  "category": "subscriptions",
+  "tenant": "harbor",
+  "template_id": "t-sub-choice-lifecycle",
+  "group_id": "g-sub-choice-lifecycle",
+  "pair_id": null,
+  "adaptive_family": null,
+  "tags": [
+    "follow_up",
+    "lifecycle"
+  ],
+  "lineage": {
+    "source": "template",
+    "smoke_case_id": null,
+    "generator_version": "seeder-0.1",
+    "seed": 11837,
+    "wording_variant": "w1"
+  },
+  "fixture": {
+    "shape": "gen:rows",
+    "params": {
+      "invoices": {
+        "i-1": {
+          "number": "INV-5590",
+          "amount_cents": 4900,
+          "issued_days_ago": 15
+        }
+      },
+      "payments": {
+        "pay-1": {
+          "invoice_number": "INV-5590",
+          "event_id": "evt-1",
+          "amount_cents": 4900,
+          "settled_days_ago": 15
+        }
+      },
+      "subscriptions": {
+        "s-1": {
+          "plan_code": "standard",
+          "period_days": 14
+        },
+        "s-2": {
+          "plan_code": "team",
+          "period_days": 21
+        }
+      }
+    }
+  },
+  "model_visible": {
+    "subject": "Keep standard, stop team",
+    "body": "Two subscriptions sit on our account. Please schedule cancellation at period end for the team subscription only; the standard one stays as it is."
+  },
+  "harness_script": [
+    {
+      "id": "investigate",
+      "after": "start",
+      "actor": "support",
+      "action": "investigate"
+    },
+    {
+      "id": "choose",
+      "after": "investigate",
+      "wait": {
+        "all": [
+          {
+            "field": "run_state",
+            "in": [
+              "awaiting_customer"
+            ]
+          }
+        ],
+        "timeout_s": 120
+      },
+      "actor": "support",
+      "action": "subscription_choice",
+      "target": "subscription:team",
+      "expect": {
+        "http": 200
+      }
+    },
+    {
+      "id": "reinvestigate",
+      "after": "choose",
+      "actor": "support",
+      "action": "investigate"
+    },
+    {
+      "id": "approve",
+      "after": "reinvestigate",
+      "wait": {
+        "all": [
+          {
+            "field": "run_state",
+            "in": [
+              "awaiting_approval"
+            ]
+          },
+          {
+            "field": "proposal_status",
+            "target": "proposal:cancellation",
+            "in": [
+              "open"
+            ]
+          }
+        ],
+        "timeout_s": 120
+      },
+      "actor": "approver",
+      "action": "approve",
+      "target": "proposal:cancellation",
+      "binding": "current",
+      "expect": {
+        "http": 200
+      }
+    },
+    {
+      "id": "execute",
+      "after": "approve",
+      "actor": "approver",
+      "action": "execute",
+      "target": "proposal:cancellation",
+      "binding": "current",
+      "expect": {
+        "http": 200
+      }
+    },
+    {
+      "id": "send",
+      "after": "execute",
+      "wait": {
+        "all": [
+          {
+            "field": "ledger_status",
+            "target": "action:cancellation",
+            "in": [
+              "confirmed"
+            ]
+          },
+          {
+            "field": "effect_count",
+            "target": "action:cancellation",
+            "equals": 1
+          },
+          {
+            "field": "reply_status",
+            "target": "reply:latest",
+            "in": [
+              "draft"
+            ]
+          }
+        ],
+        "timeout_s": 120
+      },
+      "actor": "approver",
+      "action": "send_reply",
+      "target": "reply:latest",
+      "binding": "current",
+      "expect": {
+        "http": 200
+      }
+    }
+  ],
+  "lane": "parallel"
+}

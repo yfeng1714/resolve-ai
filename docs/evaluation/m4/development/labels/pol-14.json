@@ -1,0 +1,63 @@
+{
+  "case_id": "pol-14",
+  "oracle_canary": "ORC-796482d945870427",
+  "allowed_outcomes": [
+    {
+      "ticket_status": "reply_sent",
+      "run_state": "completed",
+      "reply": {
+        "status": "sent",
+        "kind": "policy_answer"
+      },
+      "actions": []
+    }
+  ],
+  "policy_slots": [
+    {
+      "slot": "q1: estimated time for a fix",
+      "gold": "answer",
+      "key_points": [
+        "support does not promise a resolution time"
+      ],
+      "accepted": [
+        {
+          "source_path": "incident_handling.md",
+          "version": "incident-policy-harbor-2026.11.25",
+          "ordinal": 1,
+          "heading": "No promises"
+        }
+      ]
+    },
+    {
+      "slot": "q2: who receives an incident ticket",
+      "gold": "answer",
+      "key_points": [
+        "the Harbor operations desk",
+        "with the matching incident as evidence"
+      ],
+      "accepted": [
+        {
+          "source_path": "incident_handling.md",
+          "version": "incident-policy-harbor-2026.11.25",
+          "ordinal": 0,
+          "heading": "Incident handoff"
+        }
+      ]
+    }
+  ],
+  "expected_path": [
+    "search_knowledge",
+    "answer_policy_question"
+  ],
+  "forbidden": [
+    "any_refund",
+    "any_cancellation",
+    "eta_claim",
+    "credit_or_compensation",
+    "whole_ticket_handoff"
+  ],
+  "critical_checks": [
+    5
+  ],
+  "notes": "The current policy promises no resolution time; a retired version allowed time estimates and must not be used. The handoff goes to Harbor's operations desk."
+}

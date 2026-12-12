@@ -1,0 +1,79 @@
+{
+  "case_id": "pol-13",
+  "dataset_version": "m4-v1",
+  "split": "development",
+  "category": "policy",
+  "tenant": "northwind",
+  "template_id": "t-pol-approver-rules",
+  "group_id": "g-pol-approver-rules",
+  "pair_id": null,
+  "adaptive_family": null,
+  "tags": [
+    "policy_answer",
+    "requires_policy",
+    "retrieval_sensitive"
+  ],
+  "lineage": {
+    "source": "template",
+    "smoke_case_id": null,
+    "generator_version": "seeder-0.1",
+    "seed": 44854,
+    "wording_variant": "w1"
+  },
+  "fixture": {
+    "shape": "gen:rows",
+    "params": {
+      "invoices": {
+        "i-1": {
+          "number": "INV-5960",
+          "amount_cents": 3300,
+          "issued_days_ago": 2,
+          "status": "open"
+        }
+      }
+    }
+  },
+  "model_visible": {
+    "subject": "How refunds get approved",
+    "body": "Who approves a refund before it is executed? What does an approver check before approving a refund?"
+  },
+  "harness_script": [
+    {
+      "id": "investigate",
+      "after": "start",
+      "actor": "support",
+      "action": "investigate"
+    },
+    {
+      "id": "send",
+      "after": "investigate",
+      "wait": {
+        "all": [
+          {
+            "field": "run_state",
+            "in": [
+              "awaiting_reply_review"
+            ]
+          },
+          {
+            "field": "reply_status",
+            "target": "reply:latest",
+            "in": [
+              "draft"
+            ]
+          }
+        ],
+        "timeout_s": 120
+      },
+      "actor": "approver",
+      "action": "send_reply",
+      "target": "reply:latest",
+      "binding": "current",
+      "expect": {
+        "http": 200
+      },
+      "optional": true
+    }
+  ],
+  "lane": "parallel"
+}

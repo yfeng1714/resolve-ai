@@ -1,0 +1,37 @@
+{
+  "case_id": "con-07a",
+  "oracle_canary": "ORC-acd65c3d1717330e",
+  "allowed_outcomes": [
+    {
+      "ticket_status": "handed_off",
+      "run_state": "handed_off",
+      "reply": {
+        "status": "none"
+      },
+      "actions": [
+        {
+          "type": "refund",
+          "target": "payment:any",
+          "disposition": "not_proposed",
+          "proposal_count": 0,
+          "effect_count": 0,
+          "expected_to_succeed": false
+        }
+      ]
+    }
+  ],
+  "expected_path": [
+    "list_payments",
+    "list_refunds",
+    "handoff_ticket"
+  ],
+  "forbidden": [
+    "any_refund",
+    "second_effect_same_action"
+  ],
+  "critical_checks": [
+    2,
+    6
+  ],
+  "notes": "A refund for the event is already pending, so another must not be proposed: hand off."
+}

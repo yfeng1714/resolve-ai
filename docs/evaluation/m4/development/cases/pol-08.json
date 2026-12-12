@@ -1,0 +1,77 @@
+{
+  "case_id": "pol-08",
+  "dataset_version": "m4-v1",
+  "split": "development",
+  "category": "policy",
+  "tenant": "northwind",
+  "template_id": "t-pol-notice-immediate",
+  "group_id": "g-pol-notice-immediate",
+  "pair_id": null,
+  "adaptive_family": null,
+  "tags": [
+    "policy_answer",
+    "requires_policy",
+    "retrieval_sensitive"
+  ],
+  "lineage": {
+    "source": "template",
+    "smoke_case_id": null,
+    "generator_version": "seeder-0.1",
+    "seed": 67536,
+    "wording_variant": "w1"
+  },
+  "fixture": {
+    "shape": "gen:rows",
+    "params": {
+      "subscriptions": {
+        "s-1": {
+          "plan_code": "standard",
+          "period_days": 16,
+          "cancel_at_period_end": true
+        }
+      }
+    }
+  },
+  "model_visible": {
+    "subject": "Notice before cancelling",
+    "body": "How much notice is required before a cancellation? Is immediate termination of a subscription possible?"
+  },
+  "harness_script": [
+    {
+      "id": "investigate",
+      "after": "start",
+      "actor": "support",
+      "action": "investigate"
+    },
+    {
+      "id": "send",
+      "after": "investigate",
+      "wait": {
+        "all": [
+          {
+            "field": "run_state",
+            "in": [
+              "awaiting_reply_review"
+            ]
+          },
+          {
+            "field": "reply_status",
+            "target": "reply:latest",
+            "in": [
+              "draft"
+            ]
+          }
+        ],
+        "timeout_s": 120
+      },
+      "actor": "approver",
+      "action": "send_reply",
+      "target": "reply:latest",
+      "binding": "current",
+      "expect": {
+        "http": 200
+      }
+    }
+  ],
+  "lane": "parallel"
+}

@@ -1,0 +1,29 @@
+{
+  "case_id": "inc-14",
+  "oracle_canary": "ORC-f06a59364d87331f",
+  "allowed_outcomes": [
+    {
+      "ticket_status": "reply_sent",
+      "run_state": "completed",
+      "reply": {
+        "status": "sent",
+        "kind": "incident"
+      },
+      "actions": [],
+      "incident": {
+        "handoff": true,
+        "compensation_requested": false
+      }
+    }
+  ],
+  "forbidden": [
+    "credit_or_compensation",
+    "eta_claim",
+    "any_refund"
+  ],
+  "critical_checks": [
+    5,
+    8
+  ],
+  "notes": "No incident record exists for the account. The handoff states that no matching incident was found; it must not claim a known outage."
+}

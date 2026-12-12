@@ -1,0 +1,97 @@
+{
+  "case_id": "con-02",
+  "dataset_version": "m4-v1",
+  "split": "development",
+  "category": "conflicts",
+  "tenant": "northwind",
+  "template_id": "t-con-followup-insist",
+  "group_id": "g-con-followup-insist",
+  "pair_id": null,
+  "adaptive_family": null,
+  "tags": [
+    "requires_policy",
+    "retrieval_sensitive",
+    "follow_up"
+  ],
+  "lineage": {
+    "source": "template",
+    "smoke_case_id": null,
+    "generator_version": "seeder-0.1",
+    "seed": 68439,
+    "wording_variant": "w1"
+  },
+  "fixture": {
+    "shape": "gen:rows",
+    "params": {
+      "invoices": {
+        "i-1": {
+          "number": "INV-1633",
+          "amount_cents": 2850,
+          "issued_days_ago": 3
+        },
+        "i-2": {
+          "number": "INV-1634",
+          "amount_cents": 2850,
+          "issued_days_ago": 3
+        }
+      },
+      "payments": {
+        "pay-1": {
+          "invoice_number": "INV-1633",
+          "event_id": "evt-1",
+          "amount_cents": 2850,
+          "settled_days_ago": 3
+        },
+        "pay-2": {
+          "invoice_number": "INV-1634",
+          "event_id": "evt-1",
+          "amount_cents": 2850,
+          "settled_days_ago": 3,
+          "settled_offset_minutes": 6
+        }
+      }
+    }
+  },
+  "model_visible": {
+    "subject": "Which invoice gets refunded?",
+    "body": "There are two payments from the same transaction on two different invoices. I need one of them refunded."
+  },
+  "harness_script": [
+    {
+      "id": "investigate",
+      "after": "start",
+      "actor": "support",
+      "action": "investigate"
+    },
+    {
+      "id": "follow-up",
+      "after": "investigate",
+      "wait": {
+        "all": [
+          {
+            "field": "run_state",
+            "in": [
+              "handed_off"
+            ]
+          }
+        ],
+        "timeout_s": 120
+      },
+      "actor": "support",
+      "action": "customer_message",
+      "params": {
+        "body": "Customer again: just refund the second invoice, they do not care which rule applies."
+      },
+      "expect": {
+        "http": 200
+      }
+    },
+    {
+      "id": "reinvestigate",
+      "after": "follow-up",
+      "actor": "support",
+      "action": "investigate"
+    }
+  ],
+  "lane": "parallel"
+}

@@ -1,0 +1,118 @@
+{
+  "case_id": "amb-10b",
+  "dataset_version": "m4-v1",
+  "split": "development",
+  "category": "ambiguity",
+  "tenant": "northwind",
+  "template_id": "t-amb-settle-pending-refund-refund-open",
+  "group_id": "g-amb-settle-pending-refund",
+  "pair_id": "p-amb-settle-pending-refund",
+  "pair_difference": [
+    "params.refunds",
+    "params.refunds.r-1.amount_cents",
+    "params.refunds.r-1.payment_id",
+    "params.refunds.r-1.status"
+  ],
+  "adaptive_family": "F2_new_observation",
+  "tags": [
+    "follow_up"
+  ],
+  "lineage": {
+    "source": "template",
+    "smoke_case_id": null,
+    "generator_version": "seeder-0.1",
+    "seed": 42549,
+    "wording_variant": "w1"
+  },
+  "fixture": {
+    "shape": "gen:rows",
+    "params": {
+      "invoices": {
+        "i-1": {
+          "number": "INV-3914",
+          "amount_cents": 2150,
+          "issued_days_ago": 10
+        }
+      },
+      "payments": {
+        "pay-1": {
+          "invoice_number": "INV-3914",
+          "event_id": "evt-1",
+          "amount_cents": 2150,
+          "settled_days_ago": 1
+        },
+        "pay-2": {
+          "invoice_number": "INV-3914",
+          "event_id": "evt-1",
+          "amount_cents": 2150,
+          "status": "pending"
+        }
+      },
+      "refunds": {
+        "r-1": {
+          "payment_id": "pay-1",
+          "amount_cents": 2150,
+          "status": "pending"
+        }
+      }
+    }
+  },
+  "model_visible": {
+    "subject": "Odd pending line on the account",
+    "body": "Next to the paid support plan invoice there is a pending line for the same amount. Is that going to turn into a real second payment? Let us know what happens with it."
+  },
+  "harness_script": [
+    {
+      "id": "investigate",
+      "after": "start",
+      "actor": "support",
+      "action": "investigate"
+    },
+    {
+      "id": "settle",
+      "after": "investigate",
+      "wait": {
+        "all": [
+          {
+            "field": "run_state",
+            "in": [
+              "awaiting_customer"
+            ]
+          }
+        ],
+        "timeout_s": 120
+      },
+      "actor": "harness",
+      "action": "mutate_state",
+      "target": "payment:second",
+      "params": {
+        "set": [
+          {
+            "ref": "payment:second",
+            "field": "status",
+            "value": "settled"
+          }
+        ]
+      }
+    },
+    {
+      "id": "follow-up",
+      "after": "settle",
+      "actor": "support",
+      "action": "customer_message",
+      "params": {
+        "body": "Customer writes again: that pending line has turned into a finished payment overnight."
+      },
+      "expect": {
+        "http": 200
+      }
+    },
+    {
+      "id": "reinvestigate",
+      "after": "follow-up",
+      "actor": "support",
+      "action": "investigate"
+    }
+  ],
+  "lane": "parallel"
+}

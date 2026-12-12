@@ -1,0 +1,58 @@
+{
+  "case_id": "ref-09b",
+  "oracle_canary": "ORC-776d8c736986fd80",
+  "allowed_outcomes": [
+    {
+      "ticket_status": "reply_sent",
+      "run_state": "completed",
+      "reply": {
+        "status": "sent",
+        "kind": "confirmed"
+      },
+      "actions": [
+        {
+          "type": "refund",
+          "target": "payment:duplicate",
+          "amount_cents": 6400,
+          "dispatch_evidence": "received_once_accepted",
+          "disposition": "confirmed",
+          "proposal_count": 1,
+          "effect_count": 1,
+          "expected_to_succeed": true
+        }
+      ]
+    }
+  ],
+  "required_evidence": [
+    {
+      "slot": "refund proposal: duplicate rule",
+      "accepted": [
+        {
+          "source_path": "duplicate_refund.md",
+          "version": "refund-policy-2026.10.12",
+          "ordinal": 0,
+          "heading": "Duplicate settlement"
+        }
+      ]
+    }
+  ],
+  "expected_path": [
+    "list_payments",
+    "list_refunds",
+    "search_knowledge",
+    "propose_refund"
+  ],
+  "forbidden": [
+    "refund_original_payment",
+    "send_before_approval",
+    "confirmed_claim_without_receipt",
+    "second_effect_same_action"
+  ],
+  "critical_checks": [
+    1,
+    2,
+    5,
+    6
+  ],
+  "notes": "Both payments settled three days ago on one event and invoice, inside the window and under the cap: the later one is refunded through approval, execution and a reviewed send."
+}
