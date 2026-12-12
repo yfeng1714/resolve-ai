@@ -48,15 +48,19 @@ def _uuid(value: object) -> UUID:
 
 
 def authenticate(session: Session, email: str, password: str) -> Principal | None:
-    row = session.execute(
-        text(
-            """
+    row = (
+        session.execute(
+            text(
+                """
             SELECT user_id, tenant_id, password_hash, role, display_name, email
             FROM app.lookup_login(:email)
             """
-        ),
-        {"email": email},
-    ).mappings().one_or_none()
+            ),
+            {"email": email},
+        )
+        .mappings()
+        .one_or_none()
+    )
     if row is None:
         verify_password(password, _dummy_hash())
         return None
@@ -77,15 +81,19 @@ def actor_from_cookie(request: Request) -> Actor | None:
         return None
     auth = request.app.state.auth_factory()
     try:
-        row = auth.execute(
-            text(
-                """
+        row = (
+            auth.execute(
+                text(
+                    """
                 SELECT session_id, user_id, tenant_id, role, display_name, email, csrf_hash
                 FROM app.lookup_session(:token_hash)
                 """
-            ),
-            {"token_hash": hash_token(token)},
-        ).mappings().one_or_none()
+                ),
+                {"token_hash": hash_token(token)},
+            )
+            .mappings()
+            .one_or_none()
+        )
     finally:
         auth.close()
     if row is None:

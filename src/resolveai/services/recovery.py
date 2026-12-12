@@ -12,7 +12,7 @@ import time
 from datetime import timedelta
 from pathlib import Path
 from typing import Any
-from uuid import UUID
+from uuid import UUID, uuid4
 
 from sqlalchemy import select, text
 from sqlalchemy.orm import Session
@@ -38,6 +38,30 @@ ACTIVE = ("queued", "leased", "blocked")
 LEASE = timedelta(seconds=30)
 BACKOFF_SECONDS = (1, 2, 4, 8, 16)
 holds: dict[str, Any] = {}
+# One id per worker process, so evaluation logs can tell processes apart even
+# when an operating-system pid is reused.
+WORKER_INSTANCE = uuid4().hex
+
+
+def dispatch_origin(
+    job_id: UUID, token: UUID, generation: int, admitted_at_on_entry: Any
+) -> dict[str, Any]:
+    """The claim behind a create, as the evaluation request log records it.
+
+    ``admitted_at_on_entry`` is the admission time this claim saw when it began.
+    Only a claim that found the job unadmitted and admitted it may send a create;
+    the simulator client sends this only when the evaluation request log is on.
+    """
+    return {
+        "worker_instance": WORKER_INSTANCE,
+        "pid": os.getpid(),
+        "job_id": str(job_id),
+        "owner_token": str(token),
+        "owner_generation": int(generation),
+        "admitted_at_on_entry": None
+        if admitted_at_on_entry is None
+        else admitted_at_on_entry.isoformat(),
+    }
 
 
 class OwnershipLost(RuntimeError):
@@ -399,9 +423,7 @@ def cancel_pre_admission(session: Session, ticket: Ticket) -> None:
 def requeue_queries(session: Session, *, actor: Any, job_id: UUID) -> RecoveryJob:
     if actor.role != "approver":
         raise APIError(403, "denied", "Only an approver can requeue recovery")
-    job, _proposal, _ticket, _run, _ledger = _lock_recovery_graph(
-        session, job_id, actor.tenant_id
-    )
+    job, _proposal, _ticket, _run, _ledger = _lock_recovery_graph(session, job_id, actor.tenant_id)
     if job.state != "blocked" or job.block_reason != "delivery_uncertain":
         raise APIError(409, "stale_proposal", "Only a delivery-uncertain job can be requeued")
     if job.admitted_at is None:
@@ -443,8 +465,9 @@ def process_available(session: Session, tools: Any) -> bool:
         job = session.get(RecoveryJob, job_id)
         if job is None:
             return True
+        origin = dispatch_origin(job_id, token, generation, job.admitted_at)
         if dict(job.command).get("action") == "cancel_at_period_end":
-            _process_cancellation(session, tools, job_id, token, generation)
+            _process_cancellation(session, tools, job_id, token, generation, origin)
             return True
         if job.admitted_at is None:
             if not _admit(session, tools, job_id, token, generation):
@@ -480,6 +503,7 @@ def process_available(session: Session, tools: Any) -> bool:
                 expected_payment_version=int(command["expected_payment_version"]),
                 policy_version=str(command["policy_version"]),
                 fault=command.get("test_fault"),
+                origin=origin,
             )
             hold("before_local_confirm")
         _settle_or_retry(session, tools, job_id, token, generation)
@@ -579,9 +603,7 @@ def _commit_owned(
     session.commit()
 
 
-def _commit_admission(
-    session: Session, job: RecoveryJob, token: UUID, generation: int
-) -> None:
+def _commit_admission(session: Session, job: RecoveryJob, token: UUID, generation: int) -> None:
     """Flush, then admit only while the lease and the bound grant are both live."""
     if job.owner_token != token or job.owner_generation != generation:
         session.rollback()
@@ -726,7 +748,12 @@ def _admit(session: Session, tools: Any, job_id: UUID, token: UUID, generation: 
         actor_user_id=job.authorizer_user_id,
         ticket_id=ticket.id,
         run_id=run.id,
-        payload={"action_id": ledger.action_id, "job_id": str(job.id)},
+        # The admitting claim's identity, for the evaluation oracle's recovery rule.
+        payload={
+            "action_id": ledger.action_id,
+            "job_id": str(job.id),
+            "owner_generation": int(generation),
+        },
     )
     _commit_admission(session, job, token, generation)
     return True
@@ -965,7 +992,12 @@ def _lock_recovery_graph(
 
 
 def _process_cancellation(
-    session: Session, tools: Any, job_id: UUID, token: UUID, generation: int
+    session: Session,
+    tools: Any,
+    job_id: UUID,
+    token: UUID,
+    generation: int,
+    origin: dict[str, Any] | None = None,
 ) -> None:
     """Admit one period-end command, then only query it."""
     job, proposal, ticket, _run, ledger = _fence(session, job_id, token, generation)
@@ -1020,6 +1052,19 @@ def _process_cancellation(
         ledger.dispatch_state = "dispatched"
         ledger.status = "pending"
         ledger.updated_at = utcnow()
+        audit(
+            session,
+            tenant_id=job.tenant_id,
+            event_type="action_dispatched",
+            actor_user_id=job.authorizer_user_id,
+            ticket_id=ticket.id,
+            run_id=_run.id,
+            payload={
+                "action_id": ledger.action_id,
+                "job_id": str(job.id),
+                "owner_generation": int(generation),
+            },
+        )
         _commit_admission(session, job, token, generation)
         hold("after_admission")
         hold("before_post")
@@ -1035,6 +1080,7 @@ def _process_cancellation(
             effect_hash=str(command["effect_hash"]),
             expected_resource_version=int(command["expected_resource_version"]),
             policy_version=str(command["policy_version"]),
+            origin=origin,
         )
         hold("before_local_confirm")
         if posted.status != "ok" and posted.error_code in {
@@ -1104,9 +1150,7 @@ def _settle_cancellation(
         and receipt_matches(command, operation.data, subscription)
     ):
         result = (
-            operation.data.get("result")
-            if isinstance(operation.data.get("result"), dict)
-            else {}
+            operation.data.get("result") if isinstance(operation.data.get("result"), dict) else {}
         )
         ledger.status = "confirmed"
         ledger.dispatch_state = "settled"
@@ -1133,7 +1177,12 @@ def _settle_cancellation(
             _commit_owned(session, job, token, generation, release=True)
             return
         draft = upsert_reply_draft(
-            session, ticket=ticket, run=run, body=body, actor_user_id=job.authorizer_user_id
+            session,
+            ticket=ticket,
+            run=run,
+            body=body,
+            actor_user_id=job.authorizer_user_id,
+            kind="confirmed",
         )
         ledger.reply_draft_id = draft.id
         run.state = "awaiting_reply_review"
@@ -1167,7 +1216,12 @@ def _settle_cancellation(
             action_id=str(command.get("action_id")),
         )
         draft = upsert_reply_draft(
-            session, ticket=ticket, run=run, body=body, actor_user_id=job.authorizer_user_id
+            session,
+            ticket=ticket,
+            run=run,
+            body=body,
+            actor_user_id=job.authorizer_user_id,
+            kind="unknown",
         )
         ledger.reply_draft_id = draft.id
         ledger.status = "unknown"

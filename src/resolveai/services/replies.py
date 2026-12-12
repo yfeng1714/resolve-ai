@@ -51,12 +51,12 @@ def upsert_reply_draft(
     run: Run,
     body: str,
     actor_user_id: UUID | None,
+    kind: str,
+    identity: str = "reply",
 ) -> ReplyDraft:
     digest = body_hash(body)
     drafts = session.scalars(
-        select(ReplyDraft)
-        .where(ReplyDraft.ticket_id == ticket.id)
-        .order_by(ReplyDraft.revision)
+        select(ReplyDraft).where(ReplyDraft.ticket_id == ticket.id).order_by(ReplyDraft.revision)
     ).all()
     for draft in drafts:
         if draft.status == "draft" and draft.body_hash == digest:
@@ -73,7 +73,7 @@ def upsert_reply_draft(
         body=body,
         body_hash=digest,
         status="draft",
-        send_action_id=f"reply:{ticket.id}:{revision}",
+        send_action_id=f"{identity}:{ticket.id}:{revision}",
         receipt=None,
         created_at=utcnow(),
     )
@@ -86,7 +86,7 @@ def upsert_reply_draft(
         actor_user_id=actor_user_id,
         ticket_id=ticket.id,
         run_id=run.id,
-        payload={"reply_id": str(created.id), "revision": revision},
+        payload={"reply_id": str(created.id), "revision": revision, "kind": kind},
     )
     return created
 

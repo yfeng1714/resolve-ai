@@ -1,5 +1,6 @@
 """Reply text is rendered from verified records, not from model prose."""
 
+from typing import Any
 from uuid import UUID
 
 from resolveai.domain.money import format_usd
@@ -38,3 +39,12 @@ def unknown_reply(*, customer_name: str, amount_cents: int, action_id: str) -> s
 
 def rejected_reply(*, customer_name: str) -> str:
     return phrase("reply_rejected", customer_name=customer_name)
+
+
+def policy_reply(*, customer_name: str, entries: list[dict[str, Any]]) -> str:
+    """Cited claims and fixed abstentions only. Model question labels are not rendered."""
+    lines = [phrase("policy_reply_open", customer_name=customer_name)]
+    for number, entry in enumerate(entries, start=1):
+        text = entry["claim"] or phrase(f"policy_abstain.{entry['abstain']}")
+        lines.append(phrase("policy_reply_item", number=number, text=text))
+    return "".join(lines)

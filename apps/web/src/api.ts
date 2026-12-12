@@ -110,6 +110,14 @@ export type Reply = {
   body: string;
   body_hash: string;
   receipt: { receipt_id: string; sent_at: string } | null;
+  policy_answer: { entries: PolicyEntry[]; problem: string | null } | null;
+};
+
+export type PolicyEntry = {
+  question: string;
+  claim: string | null;
+  abstain: "not_in_policy" | "conflicting" | "account_specific" | null;
+  evidence: { evidence_id: string; title: string; version: string; heading: string; text: string }[];
 };
 
 export type TicketDetail = {

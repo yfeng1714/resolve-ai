@@ -11,7 +11,8 @@ from sqlalchemy.exc import IntegrityError
 from resolveai.db.session import make_engine, make_session_factory
 from resolveai.errors import APIError
 from resolveai.http import envelope, request_id_from
-from resolveai.settings import Settings, load_settings
+from resolveai.settings import Settings, SettingsError, load_settings
+from resolveai.simulator.request_log import RequestLog, RequestLogMiddleware
 from resolveai.simulator.service import (
     account_view,
     apply_period_end_schedule,
@@ -59,6 +60,10 @@ def create_simulator_app(settings: Settings | None = None) -> FastAPI:
     engine = make_engine(settings.simulator_database_url)
     app.state.engine = engine
     app.state.session_factory = make_session_factory(engine)
+    if settings.simulator_request_log and not settings.eval_harness:
+        raise SettingsError("The simulator request log needs the evaluation harness")
+    request_log = RequestLog(engine) if settings.simulator_request_log else None
+    app.state.request_log = request_log
 
     @app.middleware("http")
     async def request_ids(request: Request, call_next):  # type: ignore[no-untyped-def]
@@ -94,9 +99,12 @@ def create_simulator_app(settings: Settings | None = None) -> FastAPI:
                 connection.execute(text("SELECT 1"))
         except Exception:  # noqa: BLE001 - health must not leak connection details
             database = "unavailable"
-        code = 200 if database == "ok" else 503
+        log_state = "off"
+        if request_log is not None:
+            log_state = "failed" if request_log.failures else "ok"
+        code = 200 if database == "ok" and log_state != "failed" else 503
         return envelope(
-            data={"service": "simulator", "database": database},
+            data={"service": "simulator", "database": database, "request_log": log_state},
             request_id=request.state.request_id,
             error_code=None if code == 200 else "unavailable",
             status_code=code,
@@ -242,6 +250,9 @@ def create_simulator_app(settings: Settings | None = None) -> FastAPI:
             status_code=422,
         )
 
+    if request_log is not None:
+        # Outermost user middleware: the row is committed before any response byte leaves.
+        app.add_middleware(RequestLogMiddleware, log=request_log)
     return app
 
 

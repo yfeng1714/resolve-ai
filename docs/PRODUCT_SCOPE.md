@@ -83,6 +83,11 @@ and B2 bounded agent share tools, data, safety and budget caps. Perform at least
 ablations: hybrid vs vector-only retrieval, no retrieved context, no dynamic replanning.
 Use 40 preselected challenge cases, three runs/configuration; change one factor at a time.
 
+Owner decision, 2026-11-25, accepted in ADR 0013: M4 runs a lighter evaluation of
+120 cases (40 development, 80 frozen, one case per template), three B2 runs per frozen
+case, B1 once with a replay sample, and three ablations on 40 cases with one run each.
+It replaces the case and run counts above; the categories and targets are unchanged.
+
 Agent benefit is a separate target: meaningful improvement in at least two preregistered
 task families, in success or efficiency without sacrificing safety/quality. Define
 metrics and minimum worthwhile differences on development data before freezing.

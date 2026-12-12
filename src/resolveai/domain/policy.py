@@ -57,6 +57,13 @@ class PolicyDecision:
     policy_version: str
 
 
+# The knowledge passage that states the duplicate refund rule. A refund proposal
+# cites it (the citation gate in services/proposals); its document carries the
+# policy version above.
+REFUND_RULE_SOURCE = "duplicate_refund.md"
+REFUND_RULE_HEADING = "Duplicate settlement"
+
+
 @lru_cache(maxsize=1)
 def load_refund_policy() -> RefundPolicy:
     path = repo_root() / "policies" / "refund_policy_v1.json"
@@ -106,11 +113,7 @@ def evaluate_refund(
         if event_id in blocked_events:
             reasons.append("refund_already_open_or_settled")
             continue
-        used = sum(
-            refund.amount_cents
-            for refund in blocking
-            if refund.payment_id == duplicate.id
-        )
+        used = sum(refund.amount_cents for refund in blocking if refund.payment_id == duplicate.id)
         if used > 0:
             reasons.append("refund_already_open_or_settled")
             continue

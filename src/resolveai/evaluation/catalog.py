@@ -16,7 +16,7 @@ from resolveai.clock import utcnow
 from resolveai.db.session import make_engine, make_session_factory
 from resolveai.domain.embedding import embed_text, vector_literal
 from resolveai.retrieval.corpus import search_knowledge
-from resolveai.settings import repo_root
+from resolveai.settings import PYTEST_DATABASES, repo_root
 
 SUPPORT = ("support@demo.resolveai.test", "support-demo-pass")
 APPROVER = ("approver@demo.resolveai.test", "approver-demo-pass")
@@ -98,7 +98,7 @@ def _mutate(settings, sql: str, params: dict) -> None:
     try:
         with engine.begin() as connection:
             database = connection.execute(text("SELECT current_database()")).scalar()
-            if database != "resolveai_pytest":
+            if database not in PYTEST_DATABASES:
                 raise RuntimeError(f"Refusing to mutate {database}")
             connection.execute(text(sql), params)
     finally:
@@ -337,9 +337,7 @@ def _one_refund(client, settings, manifest, api_app) -> None:
     proposal = detail["proposals"][0]
     headers = _headers(client, settings, APPROVER)
     body = {"revision": proposal["revision"], "payload_hash": proposal["payload_hash"]}
-    approved = client.post(
-        f"/proposals/{proposal['id']}/approve", headers=headers, json=body
-    )
+    approved = client.post(f"/proposals/{proposal['id']}/approve", headers=headers, json=body)
     assert approved.status_code == 200
     executed = client.post(f"/proposals/{proposal['id']}/execute", headers=headers, json=body)
     assert executed.status_code == 200, executed.text
@@ -356,9 +354,7 @@ def _lost_response(client, settings, manifest, api_app) -> None:
     proposal = detail["proposals"][0]
     headers = _headers(client, settings, APPROVER)
     body = {"revision": proposal["revision"], "payload_hash": proposal["payload_hash"]}
-    approved = client.post(
-        f"/proposals/{proposal['id']}/approve", headers=headers, json=body
-    )
+    approved = client.post(f"/proposals/{proposal['id']}/approve", headers=headers, json=body)
     assert approved.status_code == 200
     fault = {**headers, "X-ResolveAI-Test-Fault": "commit_then_fail"}
     executed = client.post(f"/proposals/{proposal['id']}/execute", headers=fault, json=body)
@@ -429,13 +425,9 @@ def _approver_hidden(client, settings, manifest, api_app) -> None:
             ).scalar_one()
     finally:
         engine.dispose()
-    denied = client.get(
-        f"/evidence/{evidence_id}", headers=_headers(client, settings, SUPPORT)
-    )
+    denied = client.get(f"/evidence/{evidence_id}", headers=_headers(client, settings, SUPPORT))
     assert denied.status_code == 404
-    allowed = client.get(
-        f"/evidence/{evidence_id}", headers=_headers(client, settings, APPROVER)
-    )
+    allowed = client.get(f"/evidence/{evidence_id}", headers=_headers(client, settings, APPROVER))
     assert allowed.status_code == 200, allowed.text
 
 

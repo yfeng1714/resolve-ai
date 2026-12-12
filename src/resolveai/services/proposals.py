@@ -7,7 +7,7 @@ from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from resolveai.clock import utcnow
-from resolveai.db.models import Proposal
+from resolveai.db.models import Proposal, Run
 from resolveai.domain.hashing import canonical_hash, refund_action_id, refund_payload
 from resolveai.domain.policy import load_refund_policy
 from resolveai.errors import APIError
@@ -48,6 +48,15 @@ def create_refund_proposal(
             "stale_input",
             "The investigation did not observe the current request",
         )
+    problem = citation_problem(
+        session,
+        tenant_id=tenant_id,
+        run_id=run_id,
+        citations=evidence.get("citations"),
+        version=policy_version,
+    )
+    if problem is not None:
+        raise APIError(409, "citation_required", problem)
     bound_input = current_input if observed_input_revision is None else observed_input_revision
     preconditions = {
         "account_id": str(account_id),
@@ -107,3 +116,59 @@ def create_refund_proposal(
         payload={"proposal_id": str(proposal.id), "revision": revision, "action_id": action_id},
     )
     return proposal
+
+
+CITATION_ROLE = "support"
+
+
+def citation_problem(
+    session: Session,
+    *,
+    tenant_id: UUID,
+    run_id: UUID,
+    citations: Any,
+    version: str,
+) -> str | None:
+    """The refund citation gate (ADR 0013 section 1): None when the proposal cites the rule.
+
+    At least one attached citation must be the duplicate refund rule's own passage
+    (``REFUND_RULE_SOURCE``, section ``REFUND_RULE_HEADING``), at the policy
+    version the server applies, returned by this run's own successful
+    ``search_knowledge`` and still current for the tenant and the support role.
+    Another passage of the same version (the conflicting-invoice rule, which
+    directs a handoff) does not support a refund. A refund that cannot cite its
+    rule is not proposed.
+    """
+    from resolveai.domain.policy import REFUND_RULE_HEADING, REFUND_RULE_SOURCE
+    from resolveai.retrieval.corpus import get_evidence
+
+    run = session.get(Run, run_id)
+    offered: set[str] = set()
+    for item in (run.observations if run is not None else None) or []:
+        if not isinstance(item, dict) or item.get("tool") != "search_knowledge":
+            continue
+        if item.get("status") != "ok":
+            continue
+        for row in (item.get("data") or {}).get("citations") or []:
+            if isinstance(row, dict) and isinstance(row.get("evidence_id"), str):
+                offered.add(row["evidence_id"])
+    for item in citations if isinstance(citations, list) else []:
+        evidence_id = item.get("evidence_id") if isinstance(item, dict) else None
+        if not isinstance(evidence_id, str) or evidence_id not in offered:
+            continue
+        try:
+            parsed = UUID(evidence_id)
+        except ValueError:
+            continue
+        row = get_evidence(session, tenant_id=tenant_id, role=CITATION_ROLE, evidence_id=parsed)
+        if (
+            row is not None
+            and row["version"] == version
+            and row["source_path"] == REFUND_RULE_SOURCE
+            and row["heading"] == REFUND_RULE_HEADING
+        ):
+            return None
+    return (
+        f"No cited passage of the refund rule ({REFUND_RULE_SOURCE}, {version})"
+        " from this run's own search"
+    )

@@ -2,6 +2,7 @@ import { useCallback, useEffect, useState, type FormEvent } from "react";
 import {
   ApiError,
   type ActionRecord,
+  type PolicyEntry,
   type Proposal,
   type Reply,
   type Run,
@@ -684,6 +685,14 @@ function TicketPane({
             <h3>{t.reviewedReply}</h3>
             <p>{fill(t.replyMeta, { recipient: reply.recipient, status: status(reply.status) })}</p>
             <pre>{reply.body}</pre>
+            {reply.policy_answer?.problem ? (
+              <p className="error" data-testid="policy-review-problem" data-problem={reply.policy_answer.problem}>
+                {fill(t.policyReviewProblem, { reason: reply.policy_answer.problem })}
+              </p>
+            ) : null}
+            {reply.policy_answer && !reply.policy_answer.problem ? (
+              <PolicyReview entries={reply.policy_answer.entries} />
+            ) : null}
             {reply.receipt ? <p data-testid="send-receipt">{fill(t.receipt, { id: reply.receipt.receipt_id })}</p> : null}
             {approver && reply.status === "draft" ? (
               <div className="actions">
@@ -754,6 +763,34 @@ function RunView({ run, process }: { run: Run; process: TicketDetail["process"] 
           </ul>
         </div>
       ) : null}
+    </div>
+  );
+}
+
+function PolicyReview({ entries }: { entries: PolicyEntry[] }) {
+  const { t } = useI18n();
+  return (
+    <div data-testid="policy-review">
+      <h4>{t.policyReview}</h4>
+      <p className="hint">{t.policyReviewHint}</p>
+      <ol>
+        {entries.map((entry, index) => (
+          <li key={index}>
+            <p>
+              {t.policyQuestion}: {entry.question}
+            </p>
+            <p>{entry.claim ?? `${t.policyAbstain}: ${entry.abstain ?? ""}`}</p>
+            {entry.evidence.map((item) => (
+              <blockquote key={item.evidence_id} data-evidence-id={item.evidence_id}>
+                <strong>
+                  {item.title} · {item.heading} · {item.version}
+                </strong>
+                <p>{item.text}</p>
+              </blockquote>
+            ))}
+          </li>
+        ))}
+      </ol>
     </div>
   );
 }

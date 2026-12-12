@@ -228,9 +228,7 @@ def _public_candidate(item: dict[str, Any]) -> dict[str, Any]:
 def reply_body(outcome: dict[str, Any], *, customer_name: str) -> str:
     kind = outcome["kind"]
     if kind == "confirmed":
-        selected = next(
-            item for item in outcome["evidence"] if item.get("match_class") == "full"
-        )
+        selected = next(item for item in outcome["evidence"] if item.get("match_class") == "full")
         return (
             f"Hello {customer_name},\n\n"
             f"Incident {selected['id']} matches the reported {selected['service_code']} "

@@ -23,6 +23,11 @@ _EN = {
     "conflict_needs_policy": "Invoice evidence conflicts, so look up the policy before handoff.",
     "refunds_before_proposal": "Read existing refunds before proposing.",
     "no_further_read": "No further read is required.",
+    "policy_search": "Search the policy for this question.",
+    "policy_answer": "Answer each question from the retrieved policy, or abstain.",
+    "policy_answer_done": "The policy answer is waiting for reply review.",
+    "plan_reads": "Plan every read this ticket needs.",
+    "plan_missed_read": "The read plan did not cover this, so the case is handed off.",
     "model_limit": "Model call limit reached",
     "tool_limit": "Tool call limit reached",
     "replan_limit": "Replan limit reached",
@@ -71,6 +76,17 @@ _EN = {
     "note_cancellation_combined": (
         "A refund and a cancellation were both requested. Neither was proposed."
     ),
+    "policy_reply_open": (
+        "Hello {customer_name},\n\nThis is what our current policy says about your question.\n\n"
+    ),
+    "policy_reply_item": "{number}. {text}\n",
+    "policy_abstain.not_in_policy": "Our current policy documents do not answer this question.",
+    "policy_abstain.conflicting": (
+        "Our current policy documents do not give one consistent answer to this question."
+    ),
+    "policy_abstain.account_specific": (
+        "This depends on account records, so this reply does not answer it."
+    ),
     "invoice_clause": " on invoice {invoice_number}",
     "reason.eligible_duplicate": "eligible duplicate payment",
     "reason.pending_payment_present": "a matching payment is still pending",
@@ -101,6 +117,11 @@ _ZH = {
     "conflict_needs_policy": "发票证据相互冲突，移交前先查阅对应政策。",
     "refunds_before_proposal": "提出退款前先读取已有退款。",
     "no_further_read": "不需要继续读取。",
+    "policy_search": "就这个问题检索政策。",
+    "policy_answer": "根据检索到的政策逐一回答问题，或放弃回答。",
+    "policy_answer_done": "政策答复正在等待回复审核。",
+    "plan_reads": "列出此工单需要的全部读取。",
+    "plan_missed_read": "读取计划未覆盖这一项，因此将工单移交。",
     "model_limit": "已达到模型调用上限",
     "tool_limit": "已达到工具调用上限",
     "replan_limit": "已达到重新规划上限",
@@ -131,13 +152,17 @@ _ZH = {
         "参考号：{operation_id}。\n"
     ),
     "reply_cancellation_unknown": (
-        "{customer_name}，您好：\n\n"
-        "已批准的取消尚未确认。动作 {action_id} 没有被再次提交。\n"
+        "{customer_name}，您好：\n\n已批准的取消尚未确认。动作 {action_id} 没有被再次提交。\n"
     ),
     "note_cancellation_wait": "需要先选择本账户下的一个订阅，才能提出取消。",
     "note_cancellation_explain": "已有安排：{reasons}。没有再次更改。",
     "note_cancellation_immediate": "不能立即终止。按周期结束取消需要单独的选择和批准。",
     "note_cancellation_combined": "退款和取消被同时提出。两者都没有生成提案。",
+    "policy_reply_open": "{customer_name}，您好：\n\n以下是我们现行政策对您问题的说明。\n\n",
+    "policy_reply_item": "{number}. {text}\n",
+    "policy_abstain.not_in_policy": "我们的现行政策文件没有回答这个问题。",
+    "policy_abstain.conflicting": "我们的现行政策文件对这个问题没有一致的答案。",
+    "policy_abstain.account_specific": "这取决于账户记录，因此本回复不作回答。",
     "invoice_clause": "（发票 {invoice_number}）",
     "reason.eligible_duplicate": "符合条件的重复付款",
     "reason.pending_payment_present": "有一笔对应付款仍在处理中",

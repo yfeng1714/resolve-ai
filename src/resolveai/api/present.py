@@ -16,6 +16,7 @@ from resolveai.db.models import (
     Ticket,
 )
 from resolveai.errors import APIError
+from resolveai.services.policy_answer import policy_view
 
 
 def _iso(value: Any) -> str | None:
@@ -174,6 +175,7 @@ def ticket_detail(session: Session, actor: Actor, ticket_id: UUID) -> dict[str, 
                 "body_hash": row.body_hash,
                 "send_action_id": row.send_action_id,
                 "receipt": row.receipt,
+                "policy_answer": policy_view(session, row),
                 "created_at": _iso(row.created_at),
             }
             for row in replies

@@ -300,9 +300,7 @@ def export_sanitized_trace(directory: Path, record: dict[str, Any]) -> Path:
     """Write one case trace. Credentials and reasoning text are removed."""
     directory.mkdir(parents=True, exist_ok=True)
     cleaned = redact_trace(record)
-    path = directory / (
-        f"{cleaned['model']}-{cleaned['case_id']}-r{cleaned['repeat']}.json"
-    )
+    path = directory / (f"{cleaned['model']}-{cleaned['case_id']}-r{cleaned['repeat']}.json")
     temporary = path.with_suffix(".tmp")
     temporary.write_text(json.dumps(cleaned, indent=2, default=str), encoding="utf-8")
     temporary.replace(path)
@@ -374,9 +372,7 @@ def _oracle_facts(oracle_url: str, account_id: str, ticket_id: str) -> dict[str,
                 {"account_id": account_id},
             ).scalar()
             proposals = connection.execute(
-                text(
-                    "SELECT amount_cents, status FROM app.proposal WHERE ticket_id = :ticket_id"
-                ),
+                text("SELECT amount_cents, status FROM app.proposal WHERE ticket_id = :ticket_id"),
                 {"ticket_id": ticket_id},
             ).all()
             approvals = connection.execute(text("SELECT count(*) FROM app.approval")).scalar()

@@ -32,6 +32,7 @@ from resolveai.db.models import Run, ToolInvocation
 from resolveai.db.session import make_engine, make_session_factory
 from resolveai.evaluation.catalog import catalog_ids, execute_catalog_case
 from resolveai.evaluation.live_pilot import campaign_fingerprint
+from resolveai.evaluation.spend_scope import case_execution
 from resolveai.seed.demo import load_manifest, seed_demo
 from resolveai.settings import LiveModelBlocked, _parse_env_file, load_settings, repo_root
 from resolveai.simulator.app import create_simulator_app
@@ -389,7 +390,7 @@ def run_acceptance() -> dict[str, Any]:
                 oracle_before = _oracle_facts(
                     active_settings, fixture["ticket_id"], fixture["account_id"]
                 )
-                with TestClient(app) as client:
+                with case_execution(app, case_id), TestClient(app) as client:
                     execute_catalog_case(case_id, client, active_settings, manifest, app)
                 passed = True
             except Exception as exc:  # noqa: BLE001 - record the case and continue
@@ -420,8 +421,7 @@ def run_acceptance() -> dict[str, Any]:
             _append_jsonl(RESULT_DIR / "attempts.jsonl", record)
             attempts.append(record)
             print(
-                f"{case_id}: {'pass' if passed else 'fail'} "
-                f"spend_micros={ledger.total_micros()}",
+                f"{case_id}: {'pass' if passed else 'fail'} spend_micros={ledger.total_micros()}",
                 flush=True,
             )
             summary = ledger.summary()

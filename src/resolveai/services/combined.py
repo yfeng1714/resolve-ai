@@ -700,7 +700,12 @@ def _new_draft(session: Session, ticket: Ticket, run: Run, body: str) -> ReplyDr
         actor_user_id=None,
         ticket_id=ticket.id,
         run_id=run.id,
-        payload={"reply_id": str(created.id), "revision": revision, "combined": True},
+        payload={
+            "reply_id": str(created.id),
+            "revision": revision,
+            "combined": True,
+            "kind": "combined",
+        },
     )
     return created
 

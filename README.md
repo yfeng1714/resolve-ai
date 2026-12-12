@@ -17,7 +17,11 @@ That cancellation path was accepted locally on 2026-11-02.
 Incident correlation was accepted locally on 2026-11-06.
 A refund and a period-end cancellation on the same ticket were accepted locally
 on 2026-11-12. Hybrid policy retrieval was accepted locally on 2026-11-25,
-closing M3. Evaluation and final delivery (M4–M5) remain pending.
+closing M3. The M4 evaluation design (ADR 0013, 120 cases) was accepted on
+2026-11-25; its fake-provider prerequisites (M4.1) and the harness dataset layer
+(M4.2a) were signed off locally on 2026-12-07, and the rest of the harness (M4.2b–M4.2d)
+by 2026-12-09. The case seal tooling (M4.3a, [authoring guide](docs/evaluation/m4/AUTHORING.md))
+is in local review; no evaluation case is authored yet. Evaluation and final delivery (M4–M5) remain pending.
 The worker executes an approved refund and, after a restart, queries that same
 action. A command that was admitted but never sent can remain blocked. The
 simulator's shared bearer token is a local-demo limit and is not the tenant
@@ -78,8 +82,12 @@ corepack pnpm install --frozen-lockfile
 corepack pnpm --dir apps/web test:e2e
 ```
 
-`make test` runs Ruff and pytest. Playwright drives one approved refund and one rejected
-proposal, and creates `resolveai_pytest` itself when that database is missing. Both suites
+`make test` runs Ruff and pytest with six parallel workers (`PYTEST_WORKERS=0 make test`
+runs serially). Each worker creates and uses its own `resolveai_pytest_gw<N>` database and
+its own simulator ports; plain `pytest` runs serially on `resolveai_pytest`. Tests that
+change the database roles, which every database on the server shares, run while no other
+test runs. Playwright drives one approved refund and one rejected proposal, and creates
+`resolveai_pytest` itself when that database is missing. Serial pytest and Playwright both
 use that local database. Playwright serves the API on port 18080, the simulator on port
 18081, and the workbench on port 15173. Run one suite at a time. The recovery-state
 browser check is `corepack pnpm --dir apps/web exec playwright test -c playwright.recovery.config.ts`.

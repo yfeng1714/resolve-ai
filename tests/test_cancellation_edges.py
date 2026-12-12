@@ -13,7 +13,7 @@ from pathlib import Path
 import pytest
 from sqlalchemy import text
 from sqlalchemy.exc import DBAPIError, ProgrammingError
-from tests.support import approver_headers, login, support_headers
+from tests.support import approver_headers, drain_until, login, support_headers
 from tests.test_cancellation import (
     COMBINED,
     HARBOR,
@@ -387,15 +387,16 @@ def test_kill_before_post_never_gains_a_second_dispatch(client, settings, tmp_pa
     _expire_lease(settings)
     recovery.BACKOFF_SECONDS = (0, 0, 0, 0, 0)
     try:
-        drain(settings)
-        assert _jobs(settings)[-1]["state"] == "blocked"
+        drain_until(settings, lambda: _jobs(settings)[-1]["state"] == "blocked")
         assert _jobs(settings)[-1]["block_reason"] == "delivery_uncertain"
         requeued = client.post(
             f"/recovery-jobs/{_jobs(settings)[-1]['id']}/requeue",
             headers=_harbor_approver(client),
         )
         assert requeued.status_code == 200, requeued.text
-        drain(settings)
+        assert _jobs(settings)[-1]["state"] == "queued"
+        # Wait for the requeued job to be processed again, so "no write" is not vacuous.
+        drain_until(settings, lambda: _jobs(settings)[-1]["state"] == "blocked")
         assert _operations(settings, proposal["action_id"]) == 0
         assert _subscription(settings, HARBOR_SUB)["flag"] is False
     finally:
@@ -422,7 +423,7 @@ def test_restart_after_the_write_confirms_the_same_operation(
     _expire_lease(settings)
     recovery.BACKOFF_SECONDS = (0, 0, 0, 0, 0)
     try:
-        drain(settings, limit=3)
+        drain_until(settings, lambda: _jobs(settings)[-1]["state"] == "settled", limit=3)
     finally:
         recovery.BACKOFF_SECONDS = (1, 2, 4, 8, 16)
     state = _subscription(settings, STANDARD)
@@ -613,7 +614,7 @@ def test_populated_cancellation_downgrade_keeps_the_proposal_hash(client, settin
             {"id": proposal["id"]},
         ).scalar_one()
     admin.dispose()
-    assert version == "20261112_0014"
+    assert version == "20261207_0015"
     assert after == before
 
 

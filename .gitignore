@@ -47,5 +47,8 @@ logs/
 *.log
 *.sqlite*
 .pytest-db.lock
+.pytest-db-gw*.lock
+.pytest-cluster.lock
+.pytest-cluster.gate
 .pytest-db.ready
 .pytest-db.pid

@@ -9,7 +9,8 @@ isolation was accepted locally on 2026-10-28. Period-end subscription cancellati
 was accepted locally on 2026-11-02. Incident correlation in ADR 0010 was
 accepted locally on 2026-11-06. Combined refund and period-end cancellation
 is accepted locally in ADR 0011. Hybrid retrieval in ADR 0012 was accepted
-locally on 2026-11-25, closing M3. M4 evaluation and M5 delivery remain pending.
+locally on 2026-11-25, closing M3. ADR 0013 accepted the M4 evaluation design on
+2026-11-25. M4 evaluation and M5 delivery remain pending.
 The default process remains the fake provider.
 
 ```text

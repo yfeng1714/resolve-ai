@@ -15,6 +15,7 @@ from tests.support import (
     approver_headers,
     bound_sessions,
     case_by_key,
+    drain_until,
     seeing_engine,
     settle_recovery,
     support_headers,
@@ -154,16 +155,18 @@ def test_kill_after_admission_queries_without_a_second_create(
     _expire_lease(settings)
     recovery.BACKOFF_SECONDS = (0, 0, 0, 0, 0)
     try:
-        drain(settings)
+        drain_until(settings, lambda: _job(settings)["state"] == "blocked")
         assert _refund_count(settings, proposal["target_payment_id"]) == 0
-        assert _job(settings)["state"] == "blocked"
         assert _job(settings)["block_reason"] == "delivery_uncertain"
         requeued = client.post(
             f"/recovery-jobs/{_job_id(settings)}/requeue",
             headers=approver,
         )
         assert requeued.status_code == 200, requeued.text
-        drain(settings)
+        assert _job(settings)["state"] == "queued"
+        # Wait for the requeued job to be processed again, so "no refund" is not vacuous.
+        drain_until(settings, lambda: _job(settings)["state"] == "blocked")
+        assert _job(settings)["block_reason"] == "delivery_uncertain"
         assert _refund_count(settings, proposal["target_payment_id"]) == 0
     finally:
         recovery.BACKOFF_SECONDS = (1, 2, 4, 8, 16)

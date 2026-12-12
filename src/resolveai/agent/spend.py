@@ -1,4 +1,10 @@
-"""Aggregate spend for the authorized pilot. One file, one request at a time."""
+"""Aggregate spend for authorized live stages. One file, one request at a time.
+
+The ledger reserves every billable attempt before it is sent. Besides the stage
+cap it can enforce three narrower scopes from ADR 0013: attempts per
+investigation, investigations per ticket, and cumulative spend per ticket.
+Unknown usage counts at its full reservation in every scope.
+"""
 
 from __future__ import annotations
 
@@ -21,6 +27,12 @@ class BudgetCeiling(LiveModelBlocked):
     code = "budget_ceiling"
 
 
+class ScopeLimit(LiveModelBlocked):
+    """A ticket or investigation scope would be exceeded. No call was sent."""
+
+    code = "budget_exhausted"
+
+
 @dataclass
 class Reservation:
     request_id: str
@@ -28,22 +40,55 @@ class Reservation:
 
 
 class SpendLedger:
-    def __init__(self, path: Path, cap_micros: int = PILOT_CAP_MICROS) -> None:
+    def __init__(
+        self,
+        path: Path,
+        cap_micros: int = PILOT_CAP_MICROS,
+        *,
+        ticket_cap_micros: int | None = None,
+        attempts_per_investigation: int | None = None,
+        investigations_per_ticket: int | None = None,
+    ) -> None:
         self.path = path
         self.cap_micros = cap_micros
+        self.ticket_cap_micros = ticket_cap_micros
+        self.attempts_per_investigation = attempts_per_investigation
+        self.investigations_per_ticket = investigations_per_ticket
         self.path.parent.mkdir(parents=True, exist_ok=True)
         self._lock_path = path.with_suffix(".lock")
-        if not self.path.exists():
-            self._write(
-                {"settled_micros": 0, "unknown_micros": 0, "breached": False, "entries": []}
-            )
+        # The empty ledger is written under the lock that guards reservations. Two
+        # participants starting together must not overwrite each other's spend.
+        with self._lock():
+            if self.path.exists():
+                self._read()
+            elif self._started_path.exists():
+                raise LiveModelBlocked("The spend ledger for this stage is missing")
+            else:
+                self._write(
+                    {"settled_micros": 0, "unknown_micros": 0, "breached": False, "entries": []}
+                )
+                self._started_path.touch()
+
+    @property
+    def _started_path(self) -> Path:
+        """Left beside the ledger, so a deleted ledger is not mistaken for a new stage."""
+        return self.path.with_name(self.path.name + ".started")
 
     def total_micros(self) -> int:
         with self._lock():
             state = self._read()
         return int(state["settled_micros"]) + int(state["unknown_micros"])
 
-    def reserve(self, *, provider: str, model: str, reserved_micros: int) -> Reservation:
+    def reserve(
+        self,
+        *,
+        provider: str,
+        model: str,
+        reserved_micros: int,
+        ticket: str | None = None,
+        investigation: str | None = None,
+        case_execution: str | None = None,
+    ) -> Reservation:
         if reserved_micros <= 0:
             raise LiveModelBlocked("A live request needs a positive cost reservation")
         with self._lock():
@@ -57,6 +102,8 @@ class SpendLedger:
                 raise BudgetCeiling(
                     "The next request would exceed the spending ceiling. No call was sent."
                 )
+            scope = _scope(ticket, case_execution)
+            self._check_scopes(state["entries"], reserved_micros, scope, investigation)
             request_id = uuid4().hex
             state["unknown_micros"] = int(state["unknown_micros"]) + reserved_micros
             state["entries"].append(
@@ -69,6 +116,9 @@ class SpendLedger:
                     "actual_micros": None,
                     "estimated": None,
                     "usage": {},
+                    "ticket": ticket,
+                    "investigation": investigation,
+                    "case_execution": case_execution,
                 }
             )
             self._write(state)
@@ -113,11 +163,47 @@ class SpendLedger:
             entry["usage"] = usage
             self._write(state)
 
+    def _check_scopes(
+        self,
+        entries: list[dict],
+        reserved_micros: int,
+        scope: tuple[str, str] | None,
+        investigation: str | None,
+    ) -> None:
+        if investigation is not None and self.attempts_per_investigation is not None:
+            attempts = sum(1 for item in entries if item.get("investigation") == investigation)
+            if attempts >= self.attempts_per_investigation:
+                raise ScopeLimit(
+                    "This investigation has used its billable attempts. No call was sent."
+                )
+        if scope is None:
+            return
+        on_ticket = [
+            item
+            for item in entries
+            if _scope(item.get("ticket"), item.get("case_execution")) == scope
+        ]
+        if self.investigations_per_ticket is not None and investigation is not None:
+            seen = {item.get("investigation") for item in on_ticket}
+            if investigation not in seen and len(seen) >= self.investigations_per_ticket:
+                raise ScopeLimit(
+                    "This ticket has used its model-calling investigations. No call was sent."
+                )
+        if self.ticket_cap_micros is not None:
+            spent = sum(_charged(item) for item in on_ticket)
+            if spent + reserved_micros > self.ticket_cap_micros:
+                raise ScopeLimit(
+                    "The next request would exceed this ticket's spending limit. No call was sent."
+                )
+
     def summary(self) -> dict:
         with self._lock():
             state = self._read()
         return {
             "cap_micros": self.cap_micros,
+            "ticket_cap_micros": self.ticket_cap_micros,
+            "attempts_per_investigation": self.attempts_per_investigation,
+            "investigations_per_ticket": self.investigations_per_ticket,
             "settled_micros": int(state["settled_micros"]),
             "unknown_micros": int(state["unknown_micros"]),
             "breached": bool(state.get("breached")),
@@ -137,10 +223,24 @@ class SpendLedger:
 
     def _read(self) -> dict:
         if not self.path.exists():
-            return {"settled_micros": 0, "unknown_micros": 0, "breached": False, "entries": []}
+            raise LiveModelBlocked("The spend ledger for this stage is missing")
         return json.loads(self.path.read_text(encoding="utf-8"))
 
     def _write(self, state: dict) -> None:
         temporary = self.path.with_suffix(".tmp")
         temporary.write_text(json.dumps(state, indent=2), encoding="utf-8")
         os.replace(temporary, self.path)
+
+
+def _scope(ticket: str | None, case_execution: str | None) -> tuple[str, str] | None:
+    """A seeded case execution is one scope. Outside the harness the ticket is."""
+    if case_execution is not None:
+        return ("case_execution", case_execution)
+    return None if ticket is None else ("ticket", ticket)
+
+
+def _charged(entry: dict) -> int:
+    """Settled spend, or the full reservation while usage is unknown."""
+    if entry.get("status") == "settled" and entry.get("actual_micros") is not None:
+        return int(entry["actual_micros"])
+    return int(entry.get("reserved_micros") or 0)

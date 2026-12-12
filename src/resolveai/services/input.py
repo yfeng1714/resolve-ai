@@ -55,6 +55,9 @@ def invalidate_pending_intent(session: Session, ticket: Ticket) -> None:
     from resolveai.services.combined import copy_forward
 
     copy_forward(session, ticket)
+    from resolveai.services.policy_answer import invalidate_policy_reply
+
+    invalidate_policy_reply(session, ticket)
     if not cancelled_ids:
         return
     drafts = session.scalars(

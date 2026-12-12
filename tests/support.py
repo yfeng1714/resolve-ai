@@ -60,6 +60,29 @@ def approver_headers(client: TestClient) -> dict[str, str]:
     return login(client, "approver@demo.resolveai.test", "approver-demo-pass")
 
 
+def drain_until(settings: object, done, *, timeout: float = 10.0, limit: int = 20) -> None:
+    """Run the worker until `done()` holds.
+
+    A job's next attempt is stamped from this process's clock, and the claim query
+    compares it with the database's clock. In the Docker VM the two differ by a
+    millisecond or so, so a job scheduled for "now" can be claimable a moment
+    later, and one immediate pass may find nothing. The real worker polls
+    continuously, so only tests that assert after a single pass are affected.
+    """
+    import time
+
+    from resolveai.worker.__main__ import drain
+
+    deadline = time.monotonic() + timeout
+    while True:
+        drain(settings, limit=limit)  # type: ignore[arg-type]
+        if done():
+            return
+        if time.monotonic() > deadline:
+            raise AssertionError("the worker did not reach the expected state in time")
+        time.sleep(0.02)
+
+
 def settle_recovery(settings: object) -> None:
     from resolveai.worker.__main__ import drain
 

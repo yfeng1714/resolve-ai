@@ -11,7 +11,10 @@ from pydantic import BaseModel, Field, ValidationError
 from sqlalchemy.engine.url import make_url
 
 LOCAL_HOSTS = frozenset({"127.0.0.1", "localhost"})
-LOCAL_DATABASES = frozenset({"resolveai_demo", "resolveai_pytest"})
+# Parallel pytest gives each worker its own disposable database (see resolveai.testing).
+PYTEST_WORKER_DATABASES = frozenset(f"resolveai_pytest_gw{index}" for index in range(16))
+PYTEST_DATABASES = frozenset({"resolveai_pytest"}) | PYTEST_WORKER_DATABASES
+LOCAL_DATABASES = frozenset({"resolveai_demo"}) | PYTEST_DATABASES
 
 
 class SettingsError(RuntimeError):
@@ -48,6 +51,8 @@ class Settings(BaseModel):
     simulator_base_url: str = "http://127.0.0.1:8001"
     simulator_token: str = "resolveai_simulator_local_token"
     simulator_allow_faults: bool = False
+    # Evaluation-only request log (ADR 0013 section 5). Needs EVAL_HARNESS=1.
+    simulator_request_log: bool = False
     web_origin: str = "http://127.0.0.1:5173"
     model_provider: str = "fake"
     model_name: str = ""
@@ -57,12 +62,26 @@ class Settings(BaseModel):
     retrieval_mode: str = "hybrid"
     llm_budget_usd: Decimal = Decimal("0")
     allow_live: bool = False
+    # ADR 0013 ticket scope. It may be lowered, never raised above the ceiling.
+    live_ticket_cap_usd: Decimal = Decimal("0.10")
+    # Evaluation-only arm switches (ADR 0013 section 1). Both need EVAL_HARNESS=1.
+    eval_harness: bool = False
+    eval_permitted_tools_exclude: tuple[str, ...] = ()
+    agent_planning: str = "adaptive"
+    eval_system: str = "agent"
     run_max_model_calls: int = Field(default=12, ge=1)
     run_max_tool_calls: int = Field(default=20, ge=1)
     run_max_replans: int = Field(default=2, ge=0)
     run_max_read_retries: int = Field(default=2, ge=0)
     session_ttl_hours: int = Field(default=12, ge=1, le=24)
     approval_ttl_seconds: int = Field(default=86400, ge=1, le=2_592_000)
+
+
+# A2 removes retrieval only. Write and terminal tools are never removable.
+EXCLUDABLE_TOOLS = frozenset({"search_knowledge"})
+EVAL_SYSTEMS = frozenset({"agent", "b0"})
+PLANNING_MODES = frozenset({"adaptive", "plan_once"})
+TICKET_CAP_CEILING_USD = Decimal("0.10")
 
 
 def repo_root() -> Path:
@@ -102,7 +121,8 @@ def _local_database(url: str, label: str) -> None:
     host = (parsed.host or "").lower()
     if host not in LOCAL_HOSTS or parsed.database not in LOCAL_DATABASES:
         raise SettingsError(
-            f"{label} must target a local ResolveAI database ({', '.join(sorted(LOCAL_DATABASES))})"
+            f"{label} must target a local ResolveAI database "
+            "(resolveai_demo, resolveai_pytest or resolveai_pytest_gw0 to gw15)"
         )
 
 
@@ -200,6 +220,46 @@ def _build_settings(merged: dict[str, str]) -> Settings:
     if retrieval_mode not in {"hybrid", "vector", "lexical"}:
         raise SettingsError("RETRIEVAL_MODE must be hybrid, vector, or lexical")
     try:
+        ticket_cap = Decimal(pick("LIVE_TICKET_CAP_USD", "0.10"))
+    except InvalidOperation as exc:
+        raise SettingsError("LIVE_TICKET_CAP_USD must be a decimal") from exc
+    if not ticket_cap.is_finite() or not 0 < ticket_cap <= TICKET_CAP_CEILING_USD:
+        raise SettingsError("LIVE_TICKET_CAP_USD must be above 0 and at most 0.10")
+    if pick("LIVE_CACHE_RESERVATION", "12h") != "12h":
+        raise SettingsError(
+            "Reservations stay at the 12-hour write rate until a reviewed S1 result "
+            "verifies the 30-minute lifetime"
+        )
+    eval_harness = pick("EVAL_HARNESS", "0") in {"1", "true", "TRUE"}
+    excluded = tuple(
+        sorted(
+            {
+                name.strip()
+                for name in pick("EVAL_PERMITTED_TOOLS_EXCLUDE", "").split(",")
+                if name.strip()
+            }
+        )
+    )
+    if not set(excluded) <= EXCLUDABLE_TOOLS:
+        raise SettingsError("EVAL_PERMITTED_TOOLS_EXCLUDE may only name search_knowledge")
+    planning = pick("AGENT_PLANNING", "adaptive")
+    if planning not in PLANNING_MODES:
+        raise SettingsError("AGENT_PLANNING must be adaptive or plan_once")
+    system = pick("EVAL_SYSTEM", "agent")
+    if system not in EVAL_SYSTEMS:
+        raise SettingsError("EVAL_SYSTEM must be agent or b0")
+    if system == "b0" and (excluded or planning != "adaptive"):
+        raise SettingsError("B0 is its own system and cannot be combined with an ablation arm")
+    if (excluded or planning != "adaptive" or system != "agent") and not eval_harness:
+        raise SettingsError(
+            "Evaluation arm switches are set only by the evaluation harness (EVAL_HARNESS=1)"
+        )
+    request_log = pick("SIMULATOR_REQUEST_LOG", "0") in {"1", "true", "TRUE"}
+    if request_log and not eval_harness:
+        raise SettingsError(
+            "The simulator request log is set only by the evaluation harness (EVAL_HARNESS=1)"
+        )
+    try:
         settings = Settings(
             resolveai_env=pick("RESOLVEAI_ENV", "demo"),
             database_url=database_url,
@@ -213,6 +273,7 @@ def _build_settings(merged: dict[str, str]) -> Settings:
             simulator_base_url=pick("SIMULATOR_BASE_URL", Settings().simulator_base_url),
             simulator_token=pick("SIMULATOR_TOKEN", Settings().simulator_token),
             simulator_allow_faults=pick("SIMULATOR_ALLOW_FAULTS", "0") in {"1", "true", "TRUE"},
+            simulator_request_log=request_log,
             web_origin=pick("WEB_ORIGIN", Settings().web_origin),
             model_provider=pick("MODEL_PROVIDER", "fake"),
             model_name=merged.get("MODEL_NAME", ""),
@@ -226,6 +287,11 @@ def _build_settings(merged: dict[str, str]) -> Settings:
             run_max_replans=int(pick("RUN_MAX_REPLANS", "2")),
             run_max_read_retries=int(pick("RUN_MAX_READ_RETRIES", "2")),
             approval_ttl_seconds=approval_ttl_seconds,
+            live_ticket_cap_usd=ticket_cap,
+            eval_harness=eval_harness,
+            eval_permitted_tools_exclude=excluded,
+            agent_planning=planning,
+            eval_system=system,
         )
     except ValidationError as exc:
         raise SettingsError(str(exc)) from exc
@@ -244,6 +310,19 @@ def _build_settings(merged: dict[str, str]) -> Settings:
     _local_http(settings.simulator_base_url, "SIMULATOR_BASE_URL")
     _local_http(settings.web_origin, "WEB_ORIGIN")
     return settings
+
+
+def ensure_live_limits(settings: Settings) -> None:
+    """Recheck at the live boundary what the loader checks, since settings can be copied."""
+    cap = settings.live_ticket_cap_usd
+    if not cap.is_finite() or not 0 < cap <= TICKET_CAP_CEILING_USD:
+        raise LiveModelBlocked("The live ticket limit must be above $0 and at most $0.10")
+    ablated = settings.eval_permitted_tools_exclude or settings.agent_planning != "adaptive"
+    if settings.eval_system == "b0" and ablated:
+        raise LiveModelBlocked("B0 cannot be combined with an ablation arm")
+    armed = ablated or settings.eval_system != "agent"
+    if armed and not settings.eval_harness:
+        raise LiveModelBlocked("Evaluation arm switches need the evaluation harness")
 
 
 def ensure_fake_provider(settings: Settings) -> None:

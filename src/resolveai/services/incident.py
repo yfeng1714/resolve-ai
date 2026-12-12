@@ -525,7 +525,12 @@ def _new_draft(
         actor_user_id=actor_user_id,
         ticket_id=ticket.id,
         run_id=run.id,
-        payload={"reply_id": str(created.id), "revision": revision, "incident": True},
+        payload={
+            "reply_id": str(created.id),
+            "revision": revision,
+            "incident": True,
+            "kind": "incident",
+        },
     )
     return created
 

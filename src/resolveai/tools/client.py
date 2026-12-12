@@ -6,6 +6,7 @@ Unknown write responses are not marked retryable.
 
 from __future__ import annotations
 
+import json
 from dataclasses import dataclass
 from typing import Any
 from uuid import UUID, uuid4
@@ -18,6 +19,8 @@ from resolveai.settings import Settings
 
 FAULT_HEADER = "X-ResolveAI-Test-Fault"
 COMMIT_THEN_FAIL = "commit_then_fail"
+# Evaluation only: the worker's claim behind a create (ADR 0013 section 11, item 6).
+DISPATCH_ORIGIN_HEADER = "X-ResolveAI-Dispatch-Origin"
 
 
 @dataclass(frozen=True)
@@ -76,6 +79,7 @@ class SimulatorClient:
         effect_hash: str,
         expected_resource_version: int,
         policy_version: str,
+        origin: dict[str, Any] | None = None,
     ) -> ToolResult:
         body = {
             "action": "cancel_at_period_end",
@@ -93,6 +97,7 @@ class SimulatorClient:
             account_id,
             json_body=body,
             fault=None,
+            origin=origin,
         )
 
     def get_operation(self, account_id: UUID, action_id: str) -> ToolResult:
@@ -110,6 +115,7 @@ class SimulatorClient:
         expected_payment_version: int,
         policy_version: str,
         fault: str | None = None,
+        origin: dict[str, Any] | None = None,
     ) -> ToolResult:
         body = refund_payload(
             action_id=action_id,
@@ -127,9 +133,17 @@ class SimulatorClient:
             account_id,
             json_body=body,
             fault=fault,
+            origin=origin,
         )
 
-    def _headers(self, account_id: UUID, *, fault: str | None, request_id: str) -> dict[str, str]:
+    def _headers(
+        self,
+        account_id: UUID,
+        *,
+        fault: str | None,
+        request_id: str,
+        origin: dict[str, Any] | None = None,
+    ) -> dict[str, str]:
         headers = {
             "Authorization": f"Bearer {self.settings.simulator_token}",
             "X-Scope-Account-Id": str(account_id),
@@ -139,6 +153,9 @@ class SimulatorClient:
         allowed = accepted_fault(self.settings, fault)
         if allowed:
             headers[FAULT_HEADER] = allowed
+        logged = self.settings.simulator_request_log and self.settings.eval_harness
+        if origin is not None and logged:
+            headers[DISPATCH_ORIGIN_HEADER] = json.dumps(origin, sort_keys=True, default=str)
         return headers
 
     def _read(self, method: str, url: str, account_id: UUID) -> ToolResult:
@@ -152,8 +169,11 @@ class SimulatorClient:
         *,
         json_body: dict[str, Any],
         fault: str | None,
+        origin: dict[str, Any] | None = None,
     ) -> ToolResult:
-        return self._send(method, url, account_id, write=True, json_body=json_body, fault=fault)
+        return self._send(
+            method, url, account_id, write=True, json_body=json_body, fault=fault, origin=origin
+        )
 
     def _send(
         self,
@@ -164,13 +184,16 @@ class SimulatorClient:
         write: bool,
         json_body: dict[str, Any] | None,
         fault: str | None,
+        origin: dict[str, Any] | None = None,
     ) -> ToolResult:
         request_id = uuid4().hex
         try:
             response = self._client.request(
                 method,
                 url,
-                headers=self._headers(account_id, fault=fault, request_id=request_id),
+                headers=self._headers(
+                    account_id, fault=fault, request_id=request_id, origin=origin
+                ),
                 json=json_body,
             )
         except httpx.TransportError:

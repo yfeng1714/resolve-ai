@@ -13,6 +13,7 @@ WRITE_ADJACENT_TOOLS = (
     "add_internal_note",
     "handoff_ticket",
     "draft_reply",
+    "answer_policy_question",
 )
 SUBSCRIPTION_TOOLS = ("list_subscriptions", "propose_cancellation")
 INCIDENT_TOOLS = ("list_incidents",)

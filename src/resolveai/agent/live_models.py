@@ -8,40 +8,86 @@ from __future__ import annotations
 
 import json
 from typing import Any
+from uuid import uuid4
 
 import httpx
 
+from resolveai.agent.leak_guard import LeakGuard
 from resolveai.agent.pricing import (
     INPUT_TOKEN_LIMIT,
+    LUNA_CACHE_TTL,
     MAX_OUTPUT_TOKENS,
+    cache_ttl_evidence,
     deepseek_dispatch_allowed,
     flash_actual,
     flash_reservation,
     input_token_bound,
     luna_actual,
     luna_reservation,
+    luna_usage_gaps,
 )
 from resolveai.agent.provider import PERMITTED_TOOLS, ProviderAction, RunSnapshot
 from resolveai.agent.spend import BudgetCeiling, SpendLedger
 from resolveai.clock import utcnow
+from resolveai.domain.policy_answer import (
+    ABSTAIN_REASONS,
+    MAX_CLAIM,
+    MAX_ENTRIES,
+    MAX_EVIDENCE,
+    MAX_QUESTION,
+)
 from resolveai.settings import LiveModelBlocked
 
-PROMPT_VERSION = "m3-live-v1"
+PROMPT_VERSION = "m4-dev-v1"
+PLAN_ONCE_SUFFIX = "+plan-once"
+B0_SUFFIX = "+b0"
 REQUEST_TIMEOUT_SECONDS = 45.0
+RESPONSES_URL = "https://api.openai.com/v1/responses"
 RETRYABLE_STATUS = frozenset({429, 500, 502, 503, 504})
 INSTRUCTIONS = (
-    "You investigate one synthetic billing ticket for ResolveAI. "
-    "Read the observations and choose the next permitted tool. "
-    "Call one tool at a time. "
-    "You cannot approve a refund, send a reply, or decide a refund amount. "
-    "propose_refund does not take an amount; the server applies the versioned rule. "
-    "Customer wording is not the policy. "
-    "Use search_knowledge when a written policy is needed to ground a duplicate "
-    "or a conflicting-invoice decision. "
-    "Use add_internal_note when a charge is still pending and you need the customer. "
-    "Use handoff_ticket when the case is outside the refund rule. "
-    "Do not stop until propose_refund, add_internal_note, or handoff_ticket has succeeded. "
-    "After one of those tools succeeds, stop."
+    "You investigate one synthetic support ticket for ResolveAI. It may concern a charge, "
+    "a subscription cancellation, a service incident, or a refund and a cancellation "
+    "together. Read the observations and choose the next permitted tool, one tool at a time. "
+    "You cannot approve an action, send a reply, set an amount, choose a subscription, or "
+    "name an incident. The server applies versioned rules. Customer wording is not the policy. "
+    "Charges: read payments and refunds before deciding. Use search_knowledge to ground a "
+    "duplicate or conflicting-invoice decision. propose_refund takes no amount. If a charge "
+    "is still pending, call add_internal_note with waiting=true. Call handoff_ticket when "
+    "the case is outside the refund rule. "
+    "Cancellations end at the current period end only; there is no immediate termination. "
+    "Read list_subscriptions. If the customer must choose a subscription or confirm a "
+    "period-end cancellation, call add_internal_note with waiting=true. Otherwise call "
+    "propose_cancellation; it takes no subscription id. "
+    "Incidents: if the report lacks the affected service, region, or start time, call "
+    "add_internal_note with waiting=true. Otherwise read list_incidents, then call "
+    "handoff_ticket. Never promise an ETA, a credit, or compensation. "
+    "A refund and a cancellation are separate: a refund the rule refuses does not block a "
+    "valid cancellation. "
+    "Policy questions: when the ticket only asks what the policy says, call search_knowledge, "
+    "then answer_policy_question once. "
+    "Do not stop until the ticket's terminal tools have succeeded: propose_refund, "
+    "propose_cancellation, add_internal_note, handoff_ticket, or answer_policy_question. "
+    "Then stop. "
+)
+POLICY_INSTRUCTIONS = (
+    "In answer_policy_question give one entry for each sub-question. An entry is either a claim "
+    "with the evidence ids that search_knowledge returned in this run, or an abstention: "
+    "not_in_policy when the evidence does not answer it, conflicting when documents disagree, "
+    "account_specific when it depends on this customer's records. Abstain on one sub-question "
+    "rather than handing off a question you can answer. A claim must quote one or more whole "
+    "sentences exactly as they appear in the cited evidence text; do not paraphrase, shorten "
+    "or combine them. A quoted sentence that states an amount is refused, so abstain instead. "
+    "A human reviews the reply before it is sent."
+)
+B0_INSTRUCTIONS = (
+    "You answer policy questions on one synthetic support ticket for ResolveAI. You have two "
+    "tools: search_knowledge and answer_policy_question. Search, then answer once, then stop. "
+    "You cannot read account records or take any action. Customer wording is not the policy. "
+)
+PLAN_ONCE_INSTRUCTIONS = (
+    " Plan-once mode: your first call must be submit_read_plan, listing every read you need, "
+    "in order, with its arguments. The harness runs that list unchanged and returns all "
+    "results. After that only non-read tools are available, and you may not read again."
 )
 
 _TOOL_SPECS: dict[str, dict[str, Any]] = {
@@ -81,12 +127,19 @@ _TOOL_SPECS: dict[str, dict[str, Any]] = {
         "required": ["action_id"],
     },
     "add_internal_note": {
-        "description": "Record that a pending charge needs the customer. No refund is proposed.",
-        "properties": {},
+        "description": (
+            "Record an internal note. Set waiting=true when the ticket must wait for the "
+            "customer: a pending charge, a subscription choice, a cancellation to confirm, or "
+            "missing incident details. The note text is not taken from your output."
+        ),
+        "properties": {"waiting": {"type": "boolean"}},
         "required": [],
     },
     "handoff_ticket": {
-        "description": "Hand the ticket off when no duplicate refund should be proposed.",
+        "description": (
+            "Hand the ticket to a human: a charge outside the refund rule, or an incident "
+            "after list_incidents. No credit or compensation is offered."
+        ),
         "properties": {},
         "required": [],
     },
@@ -111,6 +164,69 @@ _TOOL_SPECS: dict[str, dict[str, Any]] = {
         "description": "List incident records for this ticket account.",
         "properties": {},
         "required": [],
+    },
+    "answer_policy_question": {
+        "description": (
+            "Draft a reply to a policy question for human review. One entry per sub-question: "
+            "a claim quoting whole sentences from evidence this run's search_knowledge returned, "
+            "with those evidence ids, or an abstention. "
+            "Not for refunds, cancellations, incidents, or account questions."
+        ),
+        "properties": {
+            "entries": {
+                "type": "array",
+                "minItems": 1,
+                "maxItems": MAX_ENTRIES,
+                "items": {
+                    "type": "object",
+                    "properties": {
+                        "question": {"type": "string", "maxLength": MAX_QUESTION},
+                        "claim": {"type": "string", "maxLength": MAX_CLAIM},
+                        "evidence_ids": {
+                            "type": "array",
+                            "items": {"type": "string"},
+                            "maxItems": MAX_EVIDENCE,
+                        },
+                        "abstain": {"type": "string", "enum": list(ABSTAIN_REASONS)},
+                    },
+                    "required": ["question"],
+                    "additionalProperties": False,
+                },
+            }
+        },
+        "required": ["entries"],
+    },
+    "submit_read_plan": {
+        "description": (
+            "Plan-once mode only. List every read to run, in order. Each item names a read "
+            "tool and its arguments (search_knowledge needs a query)."
+        ),
+        "properties": {
+            "reads": {
+                "type": "array",
+                "items": {
+                    "type": "object",
+                    "properties": {
+                        "tool": {
+                            "type": "string",
+                            "enum": [
+                                "get_customer_account",
+                                "list_invoices",
+                                "list_payments",
+                                "list_refunds",
+                                "search_knowledge",
+                                "get_operation_status",
+                                "list_subscriptions",
+                                "list_incidents",
+                            ],
+                        },
+                        "arguments": {"type": "object"},
+                    },
+                    "required": ["tool"],
+                },
+            }
+        },
+        "required": ["reads"],
     },
 }
 
@@ -180,18 +296,53 @@ class LiveToolModel:
         self.protocol = ""
         self.billable = True
         self.clock = utcnow
+        # Spend scopes: one investigation per provider instance, bound to its ticket.
+        self.investigation_id = uuid4().hex
+        self.ticket_ref: str | None = None
+        # Set by the evaluation harness for one independently seeded case.
+        self.case_execution: str | None = None
+        self.planning = "adaptive"
+        self.system = "agent"
+        self._tools: tuple[str, ...] = PERMITTED_TOOLS
+        self._observations_before_tool = 0
+        # Set by the evaluation harness (ADR 0013 section 3): every outgoing payload
+        # is scanned before dispatch, and a hit blocks it. With ``captured`` set, the
+        # exact payload is also recorded with the tools the runner permitted.
+        self.leak_guard: LeakGuard | None = None
+        self.captured: list[dict[str, Any]] | None = None
+        # Evaluation requests must be recorded: without a capture, nothing is sent.
+        self.require_capture = False
 
     def next_action(self, snapshot: RunSnapshot) -> ProviderAction:
+        # The runner decides which tools this phase offers (arm exclusions, plan-once).
+        self._tools = tuple(snapshot.permitted_tools)
         if self._awaiting_tool is not None:
             self.accept_tool_result(snapshot)
             self._awaiting_tool = None
         elif not self._started:
+            self.ticket_ref = snapshot.ticket_id or None
             self.start_conversation(snapshot)
             self._started = True
         action = self.request_next()
         if action.route == "tool":
             self._awaiting_tool = action.tool_name
+            self._observations_before_tool = len(snapshot.observations)
         return action
+
+    def instructions(self) -> str:
+        if self.system == "b0":
+            return B0_INSTRUCTIONS + POLICY_INSTRUCTIONS
+        base = INSTRUCTIONS + POLICY_INSTRUCTIONS
+        return base + PLAN_ONCE_INSTRUCTIONS if self.planning == "plan_once" else base
+
+    def tool_output(self, snapshot: RunSnapshot) -> str:
+        """Every observation the last tool produced: one, or all reads of a plan."""
+        produced = list(snapshot.observations[self._observations_before_tool :])
+        if not produced:
+            return json.dumps({"status": "error", "error_code": "missing_observation"})
+        checked = [_checked_observation(item) for item in produced]
+        payload: Any = checked[0] if len(checked) == 1 else {"results": checked}
+        return json.dumps(redact_trace(payload), default=str)
 
     def start_conversation(self, snapshot: RunSnapshot) -> None:
         raise NotImplementedError
@@ -205,22 +356,26 @@ class LiveToolModel:
     def _latest_observation(self, snapshot: RunSnapshot) -> dict[str, Any]:
         if not snapshot.observations:
             return {"status": "error", "error_code": "missing_observation"}
-        observation = dict(snapshot.observations[-1])
-        data = observation.get("data")
-        if isinstance(data, dict):
-            encoded = json.dumps(data, default=str)
-            if len(encoded) > 6000:
-                raise AdapterFailure(
-                    "A tool result exceeded the continuation limit. "
-                    "The model was not given a truncated substitute.",
-                    "truncated_observation",
-                )
-        return observation
+        return _checked_observation(snapshot.observations[-1])
 
     def _before_dispatch(self) -> None:
         return
 
+    def _before_send(self, payload: dict[str, Any]) -> None:
+        """Record and scan the exact payload; a hit raises and nothing is sent."""
+        if self.require_capture and self.captured is None:
+            raise LiveModelBlocked(
+                "Live evaluation needs a case binding that records each request. No call was sent."
+            )
+        if self.captured is not None:
+            self.captured.append(
+                {"payload": json.loads(json.dumps(payload, default=str)), "permitted": self._tools}
+            )
+        if self.leak_guard is not None:
+            self.leak_guard.check_outgoing(payload)
+
     def _post(self, url: str, payload: dict[str, Any]) -> dict[str, Any]:
+        self._before_send(payload)
         bound = _input_bound(payload)
         if bound > INPUT_TOKEN_LIMIT:
             raise LiveModelBlocked("Input bound exceeds the pilot limit. No call was sent.")
@@ -239,6 +394,9 @@ class LiveToolModel:
             provider=self.provider_name,
             model=self.model,
             reserved_micros=reserved,
+            ticket=self.ticket_ref,
+            investigation=self.investigation_id,
+            case_execution=self.case_execution,
         )
         started = utcnow()
         try:
@@ -265,6 +423,7 @@ class LiveToolModel:
         body = _json_body(response)
         latency_ms = int((utcnow() - started).total_seconds() * 1000)
         usage = body.get("usage") if isinstance(body.get("usage"), dict) else None
+        evidence = self._usage_evidence(usage)
         priced = self._price(usage)
         output_tokens = 0 if priced is None else int(priced.detail.get("output_tokens") or 0)
         over = priced is not None and (
@@ -275,14 +434,14 @@ class LiveToolModel:
                 reservation.request_id,
                 actual_micros=None,
                 estimated=True,
-                usage={"http_status": response.status_code},
+                usage={"http_status": response.status_code, **evidence},
             )
         else:
             self.ledger.reconcile(
                 reservation.request_id,
                 actual_micros=priced.micros,
                 estimated=priced.estimated,
-                usage=priced.detail,
+                usage={**priced.detail, **evidence},
                 over_reservation=over,
             )
         self.calls.append(
@@ -301,6 +460,8 @@ class LiveToolModel:
                 "actual_micros": None if priced is None else priced.micros,
                 "estimated": True if priced is None else priced.estimated,
                 "usage": {} if priced is None else priced.detail,
+                "cache_ttl_requested": (payload.get("prompt_cache_options") or {}).get("ttl"),
+                "cache_ttl_evidence": evidence.get("cache_ttl_evidence"),
             }
         )
         if response.status_code in RETRYABLE_STATUS:
@@ -354,6 +515,11 @@ class LiveToolModel:
             }
         )
 
+    def _usage_evidence(self, usage: dict | None) -> dict[str, Any]:
+        """Facts about the reported usage that are kept beside the price."""
+        del usage
+        return {}
+
     def _reserve_amount(self, input_tokens: int) -> int:
         raise NotImplementedError
 
@@ -362,7 +528,15 @@ class LiveToolModel:
 
 
 class OpenAILunaProvider(LiveToolModel):
-    def __init__(self, *, ledger: SpendLedger, api_key: str) -> None:
+    def __init__(
+        self,
+        *,
+        ledger: SpendLedger,
+        api_key: str,
+        reserve_cache_ttl: str = "12h",
+        planning: str = "adaptive",
+        system: str = "agent",
+    ) -> None:
         super().__init__(
             ledger=ledger,
             api_key=api_key,
@@ -371,34 +545,43 @@ class OpenAILunaProvider(LiveToolModel):
         )
         self.protocol = "responses"
         self._input: list[Any] = []
+        # Requests always pin the 30-minute lifetime. Reservations stay at the
+        # 12-hour write rate until S1 shows the pin is honoured (ADR 0013).
+        self.reserve_cache_ttl = reserve_cache_ttl
+        self.planning = planning
+        self.system = system
+        suffix = PLAN_ONCE_SUFFIX if planning == "plan_once" else ""
+        self.prompt_version = PROMPT_VERSION + (B0_SUFFIX if system == "b0" else suffix)
 
     def start_conversation(self, snapshot: RunSnapshot) -> None:
         self._input = [{"role": "user", "content": _case_text(snapshot)}]
 
     def accept_tool_result(self, snapshot: RunSnapshot) -> None:
-        observation = self._latest_observation(snapshot)
-        call_id = observation.get("_call_id") or self._pending_call_id
         self._input.append(
             {
                 "type": "function_call_output",
-                "call_id": call_id,
-                "output": json.dumps(redact_trace(observation), default=str),
+                "call_id": self._pending_call_id,
+                "output": self.tool_output(snapshot),
             }
         )
 
-    def request_next(self) -> ProviderAction:
-        payload = {
+    def request_payload(self) -> dict[str, Any]:
+        """The exact Responses API request for the next call."""
+        return {
             "model": self.model,
-            "instructions": INSTRUCTIONS,
+            "instructions": self.instructions(),
             "input": self._input,
-            "tools": [_openai_tool(name) for name in PERMITTED_TOOLS],
+            "tools": [_openai_tool(name) for name in self._tools],
             "tool_choice": "auto",
             "parallel_tool_calls": False,
             "max_output_tokens": MAX_OUTPUT_TOKENS,
             "reasoning": {"effort": "low"},
             "store": False,
+            "prompt_cache_options": {"ttl": LUNA_CACHE_TTL},
         }
-        body = self._post("https://api.openai.com/v1/responses", payload)
+
+    def request_next(self) -> ProviderAction:
+        body = self._post(RESPONSES_URL, self.request_payload())
         output = body.get("output") if isinstance(body.get("output"), list) else []
         self._input.extend(output)
         calls = [
@@ -428,7 +611,15 @@ class OpenAILunaProvider(LiveToolModel):
         )
 
     def _reserve_amount(self, input_tokens: int) -> int:
-        return luna_reservation(input_tokens)
+        return luna_reservation(input_tokens, cache_ttl=self.reserve_cache_ttl)
+
+    def _usage_evidence(self, usage: dict | None) -> dict[str, Any]:
+        evidence: dict[str, Any] = {"cache_ttl_evidence": cache_ttl_evidence(usage)}
+        gaps = luna_usage_gaps(usage)
+        if gaps:
+            evidence["unverified_fields"] = gaps
+            evidence["raw_usage"] = redact_trace(usage)
+        return evidence
 
     def _price(self, usage: dict | None):
         return luna_actual(usage)
@@ -447,17 +638,16 @@ class DeepSeekFlashProvider(LiveToolModel):
 
     def start_conversation(self, snapshot: RunSnapshot) -> None:
         self._messages = [
-            {"role": "system", "content": INSTRUCTIONS},
+            {"role": "system", "content": self.instructions()},
             {"role": "user", "content": _case_text(snapshot)},
         ]
 
     def accept_tool_result(self, snapshot: RunSnapshot) -> None:
-        observation = self._latest_observation(snapshot)
         self._messages.append(
             {
                 "role": "tool",
                 "tool_call_id": self._pending_call_id,
-                "content": json.dumps(redact_trace(observation), default=str),
+                "content": self.tool_output(snapshot),
             }
         )
 
@@ -469,7 +659,7 @@ class DeepSeekFlashProvider(LiveToolModel):
         payload = {
             "model": self.model,
             "messages": self._messages,
-            "tools": [_deepseek_tool(name) for name in PERMITTED_TOOLS],
+            "tools": [_deepseek_tool(name) for name in self._tools],
             "tool_choice": "auto",
             "max_tokens": MAX_OUTPUT_TOKENS,
             "thinking": {"type": "enabled"},
@@ -541,6 +731,20 @@ def _deepseek_tool(name: str) -> dict[str, Any]:
             "parameters": tool_parameters(name),
         },
     }
+
+
+def _checked_observation(observation: dict[str, Any]) -> dict[str, Any]:
+    checked = dict(observation)
+    data = checked.get("data")
+    if isinstance(data, dict):
+        encoded = json.dumps(data, default=str)
+        if len(encoded) > 6000:
+            raise AdapterFailure(
+                "A tool result exceeded the continuation limit. "
+                "The model was not given a truncated substitute.",
+                "truncated_observation",
+            )
+    return checked
 
 
 def _json_body(response: httpx.Response) -> dict[str, Any]:

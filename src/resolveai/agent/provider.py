@@ -6,6 +6,7 @@ or choose a refund amount. The fake provider is the CI default. Its next tool
 depends on the billing observations already collected.
 """
 
+import re
 from dataclasses import dataclass, field
 from typing import Any, Literal, Protocol
 
@@ -31,7 +32,41 @@ PERMITTED_TOOLS = (
     "list_subscriptions",
     "propose_cancellation",
     "list_incidents",
+    "answer_policy_question",
 )
+# B0 (ADR 0013 section 1): retrieval and one grounded answer, no business tools.
+B0_TOOLS = ("search_knowledge", "answer_policy_question")
+# Plan-once (ADR 0013 A3): one call names every read, the harness runs them,
+# then a commit phase offers only the non-read tools below.
+PLAN_TOOL = "submit_read_plan"
+PLAN_READ_TOOLS = (
+    "get_customer_account",
+    "list_invoices",
+    "list_payments",
+    "list_refunds",
+    "search_knowledge",
+    "get_operation_status",
+    "list_subscriptions",
+    "list_incidents",
+)
+
+
+def phase_tools(
+    planning: str, plan_executed: bool, excluded: tuple[str, ...] = (), system: str = "agent"
+) -> tuple[str, ...]:
+    """The tools a run may call now: B2's permitted list minus arm exclusions.
+
+    In plan-once mode the first phase offers only the plan tool, and the commit
+    phase offers only the permitted tools that are not reads. B0 has its own pair.
+    """
+    if system == "b0":
+        return B0_TOOLS
+    permitted = tuple(name for name in PERMITTED_TOOLS if name not in excluded)
+    if planning != "plan_once":
+        return permitted
+    if not plan_executed:
+        return (PLAN_TOOL,)
+    return tuple(name for name in permitted if name not in PLAN_READ_TOOLS)
 
 
 @dataclass
@@ -49,6 +84,8 @@ class RunSnapshot:
     subscription_choice_id: str | None = None
     subscription_choice_revision: int | None = None
     incident_report_complete: bool = False
+    planning: str = "adaptive"
+    plan_executed: bool = False
 
 
 @dataclass(frozen=True)
@@ -111,6 +148,8 @@ class FakeProvider:
         routed = _cancellation_action(snapshot)
         if routed is not None:
             return routed
+        if policy_ticket(snapshot):
+            return policy_answer_action(snapshot)
         last = snapshot.observations[-1] if snapshot.observations else None
         if last and last.get("status") == "ok" and last.get("tool") == "propose_refund":
             return ProviderAction(route="decide", reason=phrase("proposal_waiting"))
@@ -155,7 +194,7 @@ class FakeProvider:
                 phrase("pending_no_refund"),
             )
         if shape == "conflict":
-            if "search_knowledge" not in done:
+            if _wants(snapshot, done, "search_knowledge"):
                 return ProviderAction(
                     route="tool",
                     tool_name="search_knowledge",
@@ -172,7 +211,7 @@ class FakeProvider:
                 )
             if _refund_blocks(snapshot):
                 return _once(done, "handoff_ticket", phrase("outside_rule_handoff"))
-            if "search_knowledge" not in done:
+            if _wants(snapshot, done, "search_knowledge"):
                 return ProviderAction(
                     route="tool",
                     tool_name="search_knowledge",
@@ -263,6 +302,14 @@ def _combined_action(snapshot: RunSnapshot) -> ProviderAction | None:
         refunds = parse_refunds({"refunds": _rows(snapshot, "list_refunds", "refunds") or []})
         decision = evaluate_refund(payments, refunds, utcnow())
         if decision.outcome == "eligible":
+            # The server proposes a refund only when it cites the refund rule.
+            if _wants(snapshot, done, "search_knowledge"):
+                return ProviderAction(
+                    route="tool",
+                    tool_name="search_knowledge",
+                    reason=phrase("look_up_policy"),
+                    arguments={"query": "duplicate payment refund"},
+                )
             return ProviderAction(
                 route="tool", tool_name="propose_refund", reason=phrase("evidence_complete")
             )
@@ -375,3 +422,204 @@ def _rows(snapshot: RunSnapshot, tool_name: str, key: str) -> list[dict[str, Any
 def _refund_blocks(snapshot: RunSnapshot) -> bool:
     rows = _rows(snapshot, "list_refunds", "refunds") or []
     return any(row.get("status") in {"pending", "succeeded"} for row in rows)
+
+
+def _wants(snapshot: RunSnapshot, done: set[str], name: str) -> bool:
+    """Not yet done and offered now (an ablation arm may withhold it)."""
+    return name not in done and name in snapshot.permitted_tools
+
+
+# ---- Fake policy answers, B0 and plan-once (ADR 0013 sections 1 and 2) -------------
+#
+# These stand in for the model in S0 at $0. They never set an amount, choose a
+# record or approve anything; the server checks every policy claim as it would a
+# live one.
+
+POLICY_TOOL_NAME = "answer_policy_question"
+_WORD = re.compile(r"[a-z][a-z'-]+")
+_STOP = frozenset(
+    "about after also and are can could does from have into more that the their them then "
+    "there this what when where which will with would your ours".split()
+)
+_SENTENCE_END = re.compile(r"(?<=[.?!])\s+")
+
+
+def policy_ticket(snapshot: RunSnapshot) -> bool:
+    """The server's own policy-only test, with no intent, incident or choice."""
+    from resolveai.domain.cancellation import intent_gate
+    from resolveai.domain.incident import incident_requested
+    from resolveai.domain.policy_route import policy_only
+
+    return (
+        policy_only(snapshot.messages)[0]
+        and intent_gate(snapshot.messages) is None
+        and not incident_requested(snapshot.messages)
+        and snapshot.subscription_choice_id is None
+        and not snapshot.incident_report_complete
+    )
+
+
+def policy_answer_action(snapshot: RunSnapshot) -> ProviderAction:
+    """Search once, then answer once; a refused answer is retried once, abstaining."""
+    tools = snapshot.permitted_tools
+    searched = any(
+        item.get("tool") == "search_knowledge" and item.get("status") == "ok"
+        for item in snapshot.observations
+    )
+    answers = [item for item in snapshot.observations if item.get("tool") == POLICY_TOOL_NAME]
+    if any(item.get("status") == "ok" for item in answers):
+        return ProviderAction(route="decide", reason=phrase("policy_answer_done"))
+    if not searched and "search_knowledge" in tools:
+        return ProviderAction(
+            route="tool",
+            tool_name="search_knowledge",
+            reason=phrase("policy_search"),
+            arguments={"query": _question_text(snapshot)},
+        )
+    if len(answers) >= 2 or POLICY_TOOL_NAME not in tools:
+        return ProviderAction(route="decide", reason=phrase("no_further_read"))
+    return ProviderAction(
+        route="tool",
+        tool_name=POLICY_TOOL_NAME,
+        reason=phrase("policy_answer"),
+        arguments={"entries": policy_entries(snapshot, abstain_all=bool(answers))},
+    )
+
+
+def policy_entries(snapshot: RunSnapshot, *, abstain_all: bool = False) -> list[dict[str, Any]]:
+    """One entry per question: the best whole snippet sentence, or an abstention.
+
+    A sentence is a claim only when it shares at least two content stems with the
+    question; otherwise the entry abstains as not in policy.
+    """
+    candidates: list[tuple[str, str]] = []
+    for item in snapshot.observations:
+        if item.get("tool") != "search_knowledge" or item.get("status") != "ok":
+            continue
+        for citation in (item.get("data") or {}).get("citations") or []:
+            if not isinstance(citation, dict) or not citation.get("evidence_id"):
+                continue
+            for sentence in _whole_sentences(str(citation.get("snippet") or "")):
+                candidates.append((str(citation["evidence_id"]), sentence))
+    entries: list[dict[str, Any]] = []
+    for question in _questions(snapshot)[:3]:
+        best: tuple[int, str, str] | None = None
+        wanted = _stems(question)
+        for evidence_id, sentence in candidates:
+            score = len(wanted & _stems(sentence))
+            if score >= 2 and (best is None or score > best[0]):
+                best = (score, evidence_id, sentence)
+        if best is None or abstain_all:
+            entries.append({"question": question[:200], "abstain": "not_in_policy"})
+        else:
+            entries.append(
+                {"question": question[:200], "claim": best[2], "evidence_ids": [best[1]]}
+            )
+    return entries or [{"question": _question_text(snapshot)[:200], "abstain": "not_in_policy"}]
+
+
+def _question_text(snapshot: RunSnapshot) -> str:
+    questions = _questions(snapshot)
+    if questions:
+        return " ".join(questions)[:300]
+    bodies = [str(item.get("body") or "") for item in snapshot.messages]
+    return " ".join(bodies)[:300] or "policy"
+
+
+def _questions(snapshot: RunSnapshot) -> list[str]:
+    found: list[str] = []
+    for item in snapshot.messages:
+        if item.get("author_kind") not in (None, "customer", "operator"):
+            continue
+        for part in re.split(r"(?<=[.?!])\s+|\n+", str(item.get("body") or "")):
+            part = re.sub(r"^(?:and|also|so|but|then)[,:]?\s+", "", part.strip(), flags=re.I)
+            if part.endswith("?"):
+                found.append(part)
+    return found
+
+
+def _whole_sentences(snippet: str) -> list[str]:
+    body = re.sub(r"\s+", " ", re.sub(r"^\s*#+\s.*$", " ", snippet, flags=re.M)).strip()
+    parts = [part.strip() for part in _SENTENCE_END.split(body) if part.strip()]
+    if parts and not parts[-1].endswith((".", "?", "!")):
+        parts.pop()  # cut off by the snippet length
+    return parts
+
+
+def _stems(text: str) -> set[str]:
+    return {
+        word[:5] for word in _WORD.findall(text.lower()) if len(word) >= 4 and word not in _STOP
+    }
+
+
+class FakeB0Provider:
+    """B0 at $0: search the policy, then answer once. No business tools exist."""
+
+    prompt_version = FAKE_PROMPT_VERSION + "+b0"
+
+    def next_action(self, snapshot: RunSnapshot) -> ProviderAction:
+        return policy_answer_action(snapshot)
+
+
+class FakePlanOnceProvider:
+    """A3 at $0: one read plan, then the fake's commit decisions on what it returned.
+
+    The plan is fixed by the request's intent (it cannot react to observations).
+    When the commit phase would need a read the plan missed, the fake asks once,
+    the runner refuses it as ``plan_once_read_refused``, and the fake hands off.
+    """
+
+    prompt_version = FAKE_PROMPT_VERSION + "+plan-once"
+
+    def __init__(self, inner: Provider | None = None) -> None:
+        self.inner = inner or FakeProvider()
+
+    def next_action(self, snapshot: RunSnapshot) -> ProviderAction:
+        if PLAN_TOOL in snapshot.permitted_tools:
+            return ProviderAction(
+                route="tool",
+                tool_name=PLAN_TOOL,
+                reason=phrase("plan_reads"),
+                arguments={"reads": read_plan(snapshot)},
+            )
+        action = self.inner.next_action(snapshot)
+        if action.route != "tool" or action.tool_name not in PLAN_READ_TOOLS:
+            return action
+        refused = any(
+            item.get("tool") == action.tool_name
+            and item.get("error_code") == "plan_once_read_refused"
+            for item in snapshot.observations
+        )
+        if not refused:
+            return action
+        done = successful_tools(snapshot)
+        if "handoff_ticket" in snapshot.permitted_tools and "handoff_ticket" not in done:
+            return ProviderAction(
+                route="tool", tool_name="handoff_ticket", reason=phrase("plan_missed_read")
+            )
+        return ProviderAction(route="decide", reason=phrase("no_further_read"))
+
+
+def read_plan(snapshot: RunSnapshot) -> list[dict[str, Any]]:
+    """Every read the fake would want for this kind of request, in order."""
+    from resolveai.domain.cancellation import intent_gate
+    from resolveai.domain.incident import incident_requested
+
+    def read(name: str, **arguments: Any) -> dict[str, Any]:
+        return {"tool": name, "arguments": arguments}
+
+    billing = [read(name) for name in (*OPENING_READS, "list_refunds")]
+    if incident_requested(snapshot.messages):
+        return [read("list_incidents")] if snapshot.incident_report_complete else []
+    if policy_ticket(snapshot):
+        return [read("search_knowledge", query=_question_text(snapshot))]
+    gate = intent_gate(snapshot.messages)
+    if gate == "combined_intent":
+        return [*billing, read("list_subscriptions")]
+    if gate is not None:
+        return [read("list_subscriptions")]
+    return [
+        *billing,
+        read("search_knowledge", query="duplicate payment refund"),
+        read("search_knowledge", query="conflicting invoice evidence"),
+    ]

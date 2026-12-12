@@ -775,7 +775,7 @@ def test_downgrade_refuses_a_report_and_a_handoff(client, settings) -> None:
     with engine.connect() as connection:
         version = connection.execute(text("SELECT version_num FROM alembic_version")).scalar_one()
     engine.dispose()
-    assert version == "20261112_0014"
+    assert version == "20261207_0015"
 
 
 def _alembic(settings, *args: str) -> subprocess.CompletedProcess[str]:

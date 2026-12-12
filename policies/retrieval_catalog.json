@@ -24,17 +24,17 @@
     {
       "id": "paraphrase",
       "query": "give the money back for the repeated charge",
-      "note": "The paraphrase shares no content lexemes with the duplicate-refund policy, so the lexical list is empty. The vector order still ranks that policy first. Hybrid follows the vector list.",
+      "note": "The paraphrase shares no content lexemes with the duplicate-refund policy, so the lexical list is empty. The vector order still ranks that policy first. Hybrid follows the vector list. Ranks 2 and 3 changed when M4.1 added the subscription, incident and plan documents (2026-11-25): the subscription chunks now collide more closely in the 32-bucket hash than the conflicting-invoice chunk.",
       "top": {
         "hybrid": [
           ["duplicate_refund.md", "refund-policy-2026.10.12", "0"],
-          ["conflicting_invoices.md", "refund-policy-2026.10.12", "0"],
-          ["duplicate_refund.md", "refund-policy-2026.10.12", "1"]
+          ["subscription_cancellation.md", "subscription-policy-2026.11.25", "1"],
+          ["subscription_cancellation.md", "subscription-policy-2026.11.25", "0"]
         ],
         "vector": [
           ["duplicate_refund.md", "refund-policy-2026.10.12", "0"],
-          ["conflicting_invoices.md", "refund-policy-2026.10.12", "0"],
-          ["duplicate_refund.md", "refund-policy-2026.10.12", "1"]
+          ["subscription_cancellation.md", "subscription-policy-2026.11.25", "1"],
+          ["subscription_cancellation.md", "subscription-policy-2026.11.25", "0"]
         ],
         "lexical": []
       }

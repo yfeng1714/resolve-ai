@@ -9,11 +9,13 @@ from sqlalchemy.orm import Session
 from resolveai.agent.budget import admit_model_call
 from resolveai.agent.graph import build_investigation_graph
 from resolveai.agent.provider import (
-    PERMITTED_TOOLS,
+    PLAN_READ_TOOLS,
+    PLAN_TOOL,
     FakeProvider,
     Provider,
     ProviderAction,
     RunSnapshot,
+    phase_tools,
 )
 from resolveai.clock import utcnow
 from resolveai.db.models import Message, Run, Ticket, ToolInvocation
@@ -24,6 +26,8 @@ from resolveai.locale import phrase, phrase_reason
 from resolveai.retrieval.corpus import search_knowledge
 from resolveai.services.audit import audit
 from resolveai.services.input import latest_input_revision
+from resolveai.services.policy_answer import TOOL as POLICY_TOOL
+from resolveai.services.policy_answer import AnswerRefused, create_policy_answer
 from resolveai.services.proposals import create_refund_proposal
 from resolveai.services.replies import append_message
 from resolveai.settings import LiveModelBlocked, Settings, ensure_fake_provider
@@ -65,6 +69,15 @@ class InvestigationRunner:
         self._run_visible = False
         self._holding_intent = False
         self._preserved_cancellation = False
+        self.plan_executed = False
+
+    def current_tools(self) -> tuple[str, ...]:
+        return phase_tools(
+            self.settings.agent_planning,
+            self.plan_executed,
+            self.settings.eval_permitted_tools_exclude,
+            self.settings.eval_system,
+        )
 
     def start(self, *, allow_live: bool = False) -> Run:
         if self.actor.role != "support":
@@ -172,6 +185,10 @@ class InvestigationRunner:
     def select_action(self) -> ProviderAction:
         if self.halted:
             return ProviderAction(route="stop", reason=self.stop_reason or "stopped")
+        if self._latest(POLICY_TOOL) is not None:
+            # A drafted policy answer is the run's one outcome. No further model call is
+            # made, so a late limit or provider error cannot fail a run awaiting review.
+            return ProviderAction(route="decide", reason="")
         if self.model_calls >= self.settings.run_max_model_calls:
             self._fail("budget_exhausted", phrase("model_limit"))
             return ProviderAction(route="stop", reason=self.stop_reason)
@@ -263,6 +280,23 @@ class InvestigationRunner:
         if self.halted:
             return
         name = self.pending_tool or ""
+        allowed = self.current_tools()
+        if name == PLAN_TOOL and PLAN_TOOL in allowed:
+            if not self._claim_current_intent():
+                return
+            self._execute_read_plan()
+            return
+        if name in ALL_TOOLS and name not in allowed:
+            # Arm exclusions and the plan-once commit phase refuse without dispatch.
+            if not self._claim_current_intent():
+                return
+            refused = (
+                "plan_once_read_refused"
+                if self.plan_executed and name in PLAN_READ_TOOLS
+                else "tool_not_permitted"
+            )
+            self._record(name, _local_error(refused, "This tool is not available now"))
+            return
         if name not in ALL_TOOLS:
             if not self._claim_current_intent():
                 return
@@ -280,35 +314,87 @@ class InvestigationRunner:
                 ),
             )
             return
+        self._invoke_known_tool(name)
+
+    def _execute_read_plan(self) -> None:
+        """Run the model's one read plan unchanged, then open the commit phase."""
+        reads = self.pending_args.get("reads")
+        items = reads if isinstance(reads, list) else []
+        allowed_reads = set(PLAN_READ_TOOLS) - set(self.settings.eval_permitted_tools_exclude)
+        executed: list[str] = []
+        refused: list[dict[str, Any]] = []
+        reason = self.pending_reason
+        for index, item in enumerate(items):
+            tool = str(item.get("tool") or "") if isinstance(item, dict) else ""
+            arguments = item.get("arguments") if isinstance(item, dict) else None
+            if tool not in allowed_reads:
+                refused.append({"index": index, "tool": tool, "error_code": "not_a_permitted_read"})
+                continue
+            if self.halted or self.tool_calls >= self.settings.run_max_tool_calls:
+                refused.append({"index": index, "tool": tool, "error_code": "tool_limit"})
+                continue
+            self.pending_tool = tool
+            self.pending_args = dict(arguments) if isinstance(arguments, dict) else {}
+            self.pending_reason = reason
+            if self._invoke_known_tool(tool):
+                executed.append(tool)
+            else:
+                refused.append({"index": index, "tool": tool, "error_code": "read_not_run"})
+        self.plan_executed = True
+        if self.halted:
+            return
+        self.pending_tool = PLAN_TOOL
+        self.pending_args = {"reads": items}
+        self.pending_reason = reason
+        status = "ok" if items and not self.halted else "error"
+        self._record(
+            PLAN_TOOL,
+            ToolResult(
+                status=status,
+                data={"executed": executed, "refused": refused},
+                error_code=None if status == "ok" else "empty_or_halted_plan",
+                retryable=False,
+                operation_id=None,
+                resource_version=None,
+                observed_at=utcnow().isoformat(),
+                request_id=uuid4().hex,
+            ),
+        )
+
+    def _invoke_known_tool(self, name: str) -> bool:
+        """Run one tool. False means nothing was recorded, so nothing ran for the run."""
+        recorded = False
         while True:
             if self.tool_calls >= self.settings.run_max_tool_calls:
                 self._fail("budget_exhausted", phrase("tool_limit"))
-                return
+                return recorded
             if name in {
                 "propose_refund",
                 "propose_cancellation",
                 "add_internal_note",
                 "handoff_ticket",
+                POLICY_TOOL,
             }:
                 if not self._claim_current_intent():
-                    return
+                    return recorded
                 result = self._dispatch(name)
             else:
                 if name == "list_incidents" and self.run is not None:
                     from resolveai.services.incident import incident_reads_remaining
 
                     if not incident_reads_remaining(self.session, self.run.id):
-                        return
+                        return recorded
                 self._release_before_wait()
                 result = self._dispatch(name)
                 if not self._claim_current_intent():
-                    return
+                    return recorded
             self.tool_calls += 1
             self._record(name, result)
+            recorded = True
             if result.status == "ok" or not result.retryable or name not in READ_TOOLS:
-                return
+                return recorded
             if self.read_retries >= self.settings.run_max_read_retries:
-                return
+                return recorded
             self.read_retries += 1
 
     def _dispatch(self, name: str) -> ToolResult:
@@ -371,12 +457,39 @@ class InvestigationRunner:
             return self._note()
         if name == "handoff_ticket":
             return self._handoff()
+        if name == POLICY_TOOL:
+            return self._answer_policy()
         if name == "draft_reply":
             return _local_error(
                 "outcome_not_verified",
                 "A reply cannot be drafted before verification",
             )
         return _local_error("unknown_tool", "Tool is not registered")
+
+    def _answer_policy(self) -> ToolResult:
+        if self.run is None:
+            return _local_error("internal", "Run is missing")
+        try:
+            data = create_policy_answer(
+                self.session,
+                actor=self.actor,
+                ticket=self.ticket,
+                run=self.run,
+                messages=self._snapshot().messages,
+                raw_entries=self.pending_args.get("entries"),
+            )
+        except AnswerRefused as exc:
+            return _local_error(exc.code, "The policy answer was refused", {"errors": exc.errors})
+        return ToolResult(
+            status="ok",
+            data=data,
+            error_code=None,
+            retryable=False,
+            operation_id=None,
+            resource_version=None,
+            observed_at=utcnow().isoformat(),
+            request_id=uuid4().hex,
+        )
 
     def _propose(self) -> ToolResult:
         if self.run is None:
@@ -411,20 +524,31 @@ class InvestigationRunner:
             )
         self.run.state = "proposing"
         evidence = self._evidence(decision.payment_id)
-        proposal = create_refund_proposal(
-            self.session,
-            tenant_id=self.actor.tenant_id,
-            ticket_id=self.ticket.id,
-            run_id=self.run.id,
-            actor_user_id=self.actor.user_id,
-            account_id=self.ticket.account_id,
-            payment_id=decision.payment_id,
-            event_id=decision.event_id or "",
-            amount_cents=decision.amount_cents,
-            payment_version=decision.payment_version or 1,
-            evidence=evidence,
-            observed_input_revision=self.investigated_revision,
-        )
+        try:
+            proposal = create_refund_proposal(
+                self.session,
+                tenant_id=self.actor.tenant_id,
+                ticket_id=self.ticket.id,
+                run_id=self.run.id,
+                actor_user_id=self.actor.user_id,
+                account_id=self.ticket.account_id,
+                payment_id=decision.payment_id,
+                event_id=decision.event_id or "",
+                amount_cents=decision.amount_cents,
+                payment_version=decision.payment_version or 1,
+                evidence=evidence,
+                observed_input_revision=self.investigated_revision,
+            )
+        except APIError as exc:
+            if exc.error_code != "citation_required":
+                raise
+            # Refused before anything was written; the model sees why.
+            self.run.state = "gathering_evidence"
+            return _local_error(
+                exc.error_code,
+                exc.message,
+                {"outcome": "handoff", "reasons": ["citation_required"]},
+            )
         self.run.state = "awaiting_approval"
         self.ticket.status = "awaiting_approval"
         self.ticket.updated_at = utcnow()
@@ -634,6 +758,10 @@ class InvestigationRunner:
             self.run.state = "handed_off"
         self.ticket.status = "handed_off"
         self.ticket.updated_at = utcnow()
+        # The handoff carries the passages its run last retrieved, as a refund
+        # proposal does (ADR 0013 section 7: conflict handoffs are decision citations).
+        search = self._latest("search_knowledge") or {}
+        found = (search.get("data") or {}).get("citations") if search.get("status") == "ok" else []
         audit(
             self.session,
             tenant_id=self.actor.tenant_id,
@@ -641,7 +769,10 @@ class InvestigationRunner:
             actor_user_id=self.actor.user_id,
             ticket_id=self.ticket.id,
             run_id=None if self.run is None else self.run.id,
-            payload={"reasons": decision.reasons},
+            payload={
+                "reasons": decision.reasons,
+                "citations": found if isinstance(found, list) else [],
+            },
         )
         return ToolResult(
             status="ok",
@@ -766,7 +897,7 @@ class InvestigationRunner:
             tenant_id=str(self.ticket.tenant_id),
             account_id=str(self.ticket.account_id),
             ticket_id=str(self.ticket.id),
-            permitted_tools=PERMITTED_TOOLS,
+            permitted_tools=self.current_tools(),
             model_calls=self.model_calls,
             tool_calls=self.tool_calls,
             replans=self.replans,
@@ -774,6 +905,8 @@ class InvestigationRunner:
             subscription_choice_id=None if choice is None else str(choice.subscription_id),
             subscription_choice_revision=None if choice is None else choice.input_revision,
             incident_report_complete=report is not None,
+            planning=self.settings.agent_planning,
+            plan_executed=self.plan_executed,
         )
 
     def _append_reason(self, reason: str) -> None:
@@ -900,6 +1033,12 @@ def _allowed_args(tool_name: str) -> set[str]:
         return {"action_id"}
     if tool_name == "search_knowledge":
         return {"query"}
+    if tool_name == "add_internal_note":
+        return {"waiting"}
+    if tool_name == PLAN_TOOL:
+        return {"reads"}
+    if tool_name == POLICY_TOOL:
+        return {"entries"}
     return set()
 
 

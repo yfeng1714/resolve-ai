@@ -1,4 +1,4 @@
-"""List prices for the authorized M2 pilot. Amounts are integer USD micros per 1M tokens."""
+"""List prices for the live pilots and M4 stages. Amounts are integer USD micros per 1M tokens."""
 
 from __future__ import annotations
 
@@ -12,6 +12,11 @@ LUNA_OUTPUT = 500_000  # $0.50
 LUNA_LONG_INPUT = 200_000  # $0.20, prompts at or above 272k
 LUNA_LONG_OUTPUT = 750_000  # $0.75
 LUNA_LONG_THRESHOLD = 272_000
+# Cache writes are total rates, not surcharges (prompt-caching guide, checked 2026-11-25).
+LUNA_CACHE_WRITE_30M = 125_000  # $0.125, 1.25x input, prompt_cache_options.ttl = "30m"
+LUNA_CACHE_WRITE_12H = 250_000  # $0.25, 2.5x input, ttl = "12h"
+LUNA_CACHE_TTL = "30m"
+CACHE_WRITE_RATES = {"30m": LUNA_CACHE_WRITE_30M, "12h": LUNA_CACHE_WRITE_12H}
 
 # DeepSeek V4.1 Flash off-peak, from the official pricing page on 2026-10-17.
 FLASH_OFFPEAK_MISS = 150_000  # $0.15
@@ -55,10 +60,18 @@ class PricedUsage:
     detail: dict[str, int]
 
 
-def luna_reservation(input_tokens: int) -> int:
-    output_rate = LUNA_LONG_OUTPUT if input_tokens >= LUNA_LONG_THRESHOLD else LUNA_OUTPUT
-    input_rate = LUNA_LONG_INPUT if input_tokens >= LUNA_LONG_THRESHOLD else LUNA_INPUT
-    return tokens_cost(input_tokens, input_rate) + tokens_cost(MAX_OUTPUT_TOKENS, output_rate)
+def luna_reservation(input_tokens: int, cache_ttl: str = LUNA_CACHE_TTL) -> int:
+    """Price every input token at the highest input-side rate: a cache write.
+
+    `cache_ttl` names the write rate to reserve at. S1 reserves at the 12-hour
+    rate until a live response shows the 30-minute pin is honoured (ADR 0013).
+    """
+    if cache_ttl not in CACHE_WRITE_RATES:
+        raise ValueError("cache_ttl must be 30m or 12h")
+    long_context = input_tokens >= LUNA_LONG_THRESHOLD
+    output_rate = LUNA_LONG_OUTPUT if long_context else LUNA_OUTPUT
+    write_rate = CACHE_WRITE_RATES[cache_ttl] * (2 if long_context else 1)
+    return tokens_cost(input_tokens, write_rate) + tokens_cost(MAX_OUTPUT_TOKENS, output_rate)
 
 
 def flash_reservation(input_tokens: int) -> int:
@@ -67,26 +80,108 @@ def flash_reservation(input_tokens: int) -> int:
     )
 
 
+def _is_count(value: object) -> bool:
+    """A reported token count. `True` is an int in Python, and is not a count."""
+    return type(value) is int and value >= 0
+
+
+def luna_usage_gaps(usage: object) -> list[str]:
+    """Name every field that stops this usage from being settled.
+
+    An absent cache field is not a zero: a write that was never reported would
+    be settled at the ordinary rate. Every count must be present and valid. The
+    one allowed absence is the TTL breakdown, because a verified write total can
+    still be priced at the higher rate.
+    """
+    if not isinstance(usage, dict):
+        return ["usage"]
+    gaps = [name for name in ("input_tokens", "output_tokens") if not _is_count(usage.get(name))]
+    if "output_tokens_details" in usage:
+        reasoning = usage["output_tokens_details"]
+        if not isinstance(reasoning, dict) or (
+            "reasoning_tokens" in reasoning and not _is_count(reasoning["reasoning_tokens"])
+        ):
+            gaps.append("output_tokens_details.reasoning_tokens")
+    details = usage.get("input_tokens_details")
+    if not isinstance(details, dict):
+        return [*gaps, "input_tokens_details"]
+    prefix = "input_tokens_details."
+    counted = ("cached_tokens", "cache_write_tokens")
+    gaps += [prefix + name for name in counted if not _is_count(details.get(name))]
+    if "cache_write_tokens_details" in details:
+        parts = details["cache_write_tokens_details"]
+        ttls = ("ttl_30m_tokens", "ttl_12h_tokens")
+        if not isinstance(parts, dict) or not all(_is_count(parts.get(name)) for name in ttls):
+            gaps.append(prefix + "cache_write_tokens_details")
+        elif not gaps and sum(parts[name] for name in ttls) != details["cache_write_tokens"]:
+            gaps.append(prefix + "cache_write_tokens_details")
+    if not gaps and sum(details[name] for name in counted) > usage["input_tokens"]:
+        gaps.append("input_tokens_details")
+    return gaps
+
+
+def cache_ttl_evidence(usage: object) -> str:
+    """What one response shows about the pinned lifetime.
+
+    `no_write` is an explicit zero. It is valid usage, but nothing was written,
+    so it is not evidence that the 30-minute pin was honoured.
+    """
+    if luna_usage_gaps(usage):
+        return "unverified"
+    parts = usage["input_tokens_details"].get("cache_write_tokens_details")  # type: ignore[index]
+    if parts is None:
+        return "unverified"
+    if parts["ttl_12h_tokens"]:
+        return "mismatch_12h"
+    return "verified_30m" if parts["ttl_30m_tokens"] else "no_write"
+
+
+def cache_lifetime_verdict(entries: list[dict]) -> dict:
+    """The S1 go/no-go check on ledger entries. Absence of evidence is a no-go."""
+    counts = {"verified_30m": 0, "no_write": 0, "mismatch_12h": 0, "unverified": 0}
+    for entry in entries:
+        evidence = (entry.get("usage") or {}).get("cache_ttl_evidence")
+        counts[evidence if evidence in counts else "unverified"] += 1
+    verified = (
+        counts["verified_30m"] > 0 and not counts["mismatch_12h"] and not counts["unverified"]
+    )
+    return {"verified": verified, "counts": counts}
+
+
 def luna_actual(usage: dict | None) -> PricedUsage | None:
-    if not usage or "input_tokens" not in usage or "output_tokens" not in usage:
+    """Settle one Responses call from reported usage, or None when it is unverifiable.
+
+    Uncached input is `input_tokens - cached_tokens - cache_write_tokens`; the
+    guide reports cached reads net of writes. Writes are priced by their TTL
+    breakdown. A verified write total without a breakdown is priced at the
+    12-hour rate and marked estimated.
+    """
+    if usage is None or luna_usage_gaps(usage):
         return None
-    input_tokens = int(usage["input_tokens"])
-    output_tokens = int(usage["output_tokens"])
-    details = usage.get("input_tokens_details") or {}
-    output_details = usage.get("output_tokens_details") or {}
-    cached = int(details.get("cached_tokens") or 0)
-    reasoning = int(output_details.get("reasoning_tokens") or 0)
-    if min(input_tokens, output_tokens, cached, reasoning) < 0 or cached > input_tokens:
-        return None
+    input_tokens = usage["input_tokens"]
+    output_tokens = usage["output_tokens"]
+    details = usage["input_tokens_details"]
+    cached = details["cached_tokens"]
+    written = details["cache_write_tokens"]
+    reasoning = (usage.get("output_tokens_details") or {}).get("reasoning_tokens", 0)
+    breakdown = details.get("cache_write_tokens_details")
+    if breakdown is None:
+        written_30m, written_12h = 0, written
+    else:
+        written_30m, written_12h = breakdown["ttl_30m_tokens"], breakdown["ttl_12h_tokens"]
     long_context = input_tokens >= LUNA_LONG_THRESHOLD
+    scale = 2 if long_context else 1
     input_rate = LUNA_LONG_INPUT if long_context else LUNA_INPUT
     output_rate = LUNA_LONG_OUTPUT if long_context else LUNA_OUTPUT
-    fresh = input_tokens - cached
+    cached_rate = LUNA_CACHED_INPUT * scale
+    uncached = input_tokens - cached - written
     # Responses usage counts reasoning tokens inside output_tokens.
     billed_output = output_tokens if reasoning <= output_tokens else output_tokens + reasoning
     micros = (
-        tokens_cost(fresh, input_rate)
-        + tokens_cost(cached, LUNA_CACHED_INPUT)
+        tokens_cost(uncached, input_rate)
+        + tokens_cost(cached, cached_rate)
+        + tokens_cost(written_30m, LUNA_CACHE_WRITE_30M * scale)
+        + tokens_cost(written_12h, LUNA_CACHE_WRITE_12H * scale)
         + tokens_cost(billed_output, output_rate)
     )
     known = {
@@ -96,12 +191,21 @@ def luna_actual(usage: dict | None) -> PricedUsage | None:
         "input_tokens_details",
         "output_tokens_details",
     }
+    estimated = (
+        bool(set(usage) - known)
+        or reasoning > output_tokens
+        or (written > 0 and not isinstance(breakdown, dict))
+    )
     return PricedUsage(
         micros=micros,
-        estimated=bool(set(usage) - known) or reasoning > output_tokens,
+        estimated=estimated,
         detail={
             "input_tokens": input_tokens,
+            "uncached_input_tokens": uncached,
             "cached_input_tokens": cached,
+            "cache_write_tokens": written,
+            "cache_write_30m_tokens": written_30m,
+            "cache_write_12h_tokens": written_12h,
             "output_tokens": output_tokens,
             "reasoning_tokens": reasoning,
         },
@@ -134,9 +238,7 @@ def flash_actual(usage: dict | None) -> PricedUsage | None:
     if reasoning > billed_output:
         billed_output += reasoning
         estimated = True
-    micros = tokens_cost(int(miss), FLASH_OFFPEAK_MISS) + tokens_cost(
-        int(hit), FLASH_OFFPEAK_HIT
-    )
+    micros = tokens_cost(int(miss), FLASH_OFFPEAK_MISS) + tokens_cost(int(hit), FLASH_OFFPEAK_HIT)
     micros += tokens_cost(billed_output, FLASH_OFFPEAK_OUTPUT)
     return PricedUsage(
         micros=micros,

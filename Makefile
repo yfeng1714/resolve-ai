@@ -36,8 +36,12 @@ worker:
 web:
 	$(PNPM) --dir apps/web dev
 
+# Parallel pytest: each worker gets its own resolveai_pytest_gw<N> database and ports.
+# PYTEST_WORKERS=0 runs serially on resolveai_pytest.
+PYTEST_WORKERS ?= 6
+
 test:
 	$(UV) run ruff check src tests migrations
-	$(UV) run pytest
+	$(UV) run pytest -n $(PYTEST_WORKERS) --dist load
 
 check: check-setup test

@@ -22,3 +22,8 @@ Targets are not results.
 
 Reconsider: inconclusive or unfavorable agent comparisons warrant fixed workflows
 or a smaller adaptive branch; mark the agent-benefit target unmet without cherry-picking.
+
+Update 2026-11-25: the owner chose a lighter Portfolio evaluation, accepted in
+[ADR 0013](0013-portfolio-evaluation.md) section 0: 80 held-out cases from a 120-case
+dataset (one case per template, still 80 frozen templates), with three ablations run
+once per case. It replaces the 160/240 figures above.

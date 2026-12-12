@@ -2,6 +2,7 @@
 
 import json
 from datetime import timedelta
+from functools import cache
 from uuid import UUID
 
 from sqlalchemy import text
@@ -33,6 +34,16 @@ from resolveai.retrieval.corpus import import_knowledge
 from resolveai.settings import LOCAL_DATABASES, Settings, SettingsError, load_settings, repo_root
 
 
+@cache
+def _demo_password_hash(password: str) -> str:
+    """Hash each demo password once per process.
+
+    The demo users' passwords are published fixtures, so reusing one salted hash
+    across reseeds costs nothing, and each scrypt hash takes about 50 ms; the
+    test suite reseeds before every database test."""
+    return hash_password(password)
+
+
 def load_manifest() -> dict:
     path = repo_root() / "fixtures" / "demo_manifest.json"
     return json.loads(path.read_text(encoding="utf-8"))
@@ -48,7 +59,7 @@ def _seed_party(session, party: dict, now) -> None:
                 id=UUID(user["id"]),
                 tenant_id=UUID(tenant["id"]),
                 email=user["email"].lower(),
-                password_hash=hash_password(user["password"]),
+                password_hash=_demo_password_hash(user["password"]),
                 display_name=user["display_name"],
             )
         )
@@ -168,7 +179,7 @@ def _seed_party(session, party: dict, now) -> None:
                 )
             )
         _add_incidents(session, case, now)
-    import_knowledge(session, UUID(tenant["id"]))
+    import_knowledge(session, UUID(tenant["id"]), tenant_slug=tenant.get("slug"))
 
 
 def _add_incidents(session, case: dict, now) -> None:
@@ -269,7 +280,7 @@ def seed_demo(settings: Settings | None = None) -> dict[str, int | str]:
                         id=UUID(user["id"]),
                         tenant_id=UUID(tenant["id"]),
                         email=user["email"].lower(),
-                        password_hash=hash_password(user["password"]),
+                        password_hash=_demo_password_hash(user["password"]),
                         display_name=user["display_name"],
                     )
                 )
@@ -442,7 +453,7 @@ def seed_demo(settings: Settings | None = None) -> dict[str, int | str]:
                         )
                     )
                 _add_incidents(session, case, now)
-            import_knowledge(session, UUID(tenant["id"]))
+            import_knowledge(session, UUID(tenant["id"]), tenant_slug=tenant.get("slug"))
             secondary = manifest.get("secondary")
             if isinstance(secondary, dict):
                 _seed_party(session, secondary, now)

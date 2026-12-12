@@ -51,9 +51,7 @@ def main() -> None:
     if health_port:
         import threading
 
-        threading.Thread(
-            target=_serve_health, args=(int(health_port),), daemon=True
-        ).start()
+        threading.Thread(target=_serve_health, args=(int(health_port),), daemon=True).start()
     settings = load_settings()
     engine = make_engine(settings.worker_database_url)
     factory = make_session_factory(engine)

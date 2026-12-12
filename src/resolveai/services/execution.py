@@ -180,7 +180,14 @@ def reject_proposal(
             payload={"proposal_id": str(proposal.id)},
         )
         return proposal
-    upsert_reply_draft(session, ticket=ticket, run=run, body=body, actor_user_id=actor.user_id)
+    upsert_reply_draft(
+        session,
+        ticket=ticket,
+        run=run,
+        body=body,
+        actor_user_id=actor.user_id,
+        kind="rejected",
+    )
     run.state = "awaiting_reply_review"
     run.updated_at = utcnow()
     ticket.status = "awaiting_reply"
@@ -510,6 +517,7 @@ def send_reply(
         reply_matches_current,
     )
     from resolveai.services.incident import lock_incident_reply
+    from resolveai.services.policy_answer import lock_policy_reply
 
     located = session.execute(
         select(ReplyDraft.ticket_id, CombinedReply.id)
@@ -522,6 +530,7 @@ def send_reply(
         lock_current_halves(session, ticket)
     else:
         lock_incident_reply(session, reply_id, sending=True)
+        lock_policy_reply(session, reply_id, sending=True)
         ticket = None
     draft = _locked_reply(session, actor.tenant_id, reply_id)
     if draft is None:
@@ -609,6 +618,7 @@ def reject_reply(
     _require_approver(actor)
     from resolveai.db.models import CombinedReply
     from resolveai.services.incident import lock_incident_reply
+    from resolveai.services.policy_answer import lock_policy_reply
 
     located = session.execute(
         select(ReplyDraft.ticket_id, CombinedReply.id)
@@ -616,11 +626,13 @@ def reject_reply(
         .where(ReplyDraft.id == reply_id, ReplyDraft.tenant_id == actor.tenant_id)
     ).one_or_none()
     handoff = None
+    policy_reply = False
     if located is not None and located[1] is not None:
         _lock_ticket(session, actor.tenant_id, located[0])
         _after_combined_ticket_lock()
     else:
         handoff = lock_incident_reply(session, reply_id, sending=False)
+        policy_reply = lock_policy_reply(session, reply_id, sending=False)
     draft = _locked_reply(session, actor.tenant_id, reply_id)
     if draft is None:
         raise APIError(404, "not_found", "Reply draft was not found")
@@ -629,6 +641,9 @@ def reject_reply(
     if draft.status == "sent":
         raise APIError(409, "already_sent", "A sent reply cannot be rejected")
     if draft.status == "rejected":
+        return
+    if policy_reply and draft.status != "draft":
+        # Newer input already closed this run. Do not reopen or complete it.
         return
     if handoff is not None:
         from resolveai.services.incident import incident_reply_is_current
@@ -937,7 +952,12 @@ def _mark_uncertain(
         event_id=proposal.target_event_id,
     )
     draft = upsert_reply_draft(
-        session, ticket=ticket, run=run, body=body, actor_user_id=actor.user_id
+        session,
+        ticket=ticket,
+        run=run,
+        body=body,
+        actor_user_id=actor.user_id,
+        kind="unknown",
     )
     ledger.reply_draft_id = draft.id
     if proposal.status == "executed":
@@ -1087,7 +1107,12 @@ def _mark_executed(
         event_id=proposal.target_event_id,
     )
     draft = upsert_reply_draft(
-        session, ticket=ticket, run=run, body=body, actor_user_id=actor.user_id
+        session,
+        ticket=ticket,
+        run=run,
+        body=body,
+        actor_user_id=actor.user_id,
+        kind="confirmed",
     )
     ledger.reply_draft_id = draft.id
     run.state = "awaiting_reply_review"

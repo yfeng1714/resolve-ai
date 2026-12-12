@@ -216,6 +216,6 @@ def test_downgrade_refuses_a_choice_and_a_populated_cancellation(settings, clien
             )
         ).scalar_one()
     engine.dispose()
-    assert version == "20261112_0014"
+    assert version == "20261207_0015"
     assert after == before
     assert after_hash == choice_hash

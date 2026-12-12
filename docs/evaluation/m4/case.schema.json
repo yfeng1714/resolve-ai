@@ -1,0 +1,623 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "resolveai/m4/case.schema.json",
+  "title": "ResolveAI M4 evaluation case and label (ADR 0013, accepted at revision 6)",
+  "description": "A case holds model-visible inputs, the fixture and the event script. A label holds oracle-only expectations in a separate file that only the oracle module loads. This schema enforces single-record rules, including field-typed comparisons, per-action event payloads and per-slot policy rules. Cross-record rules (id pairing, event order, bindings, lanes, pair differences, canaries) belong to the mandatory pre-seal semantic validator in ADR 0013 section 3. Accepted design; the dataset itself is not yet authored or frozen.",
+  "$defs": {
+    "category": {
+      "enum": ["policy", "refunds", "subscriptions", "incidents", "ambiguity", "conflicts", "security", "recovery"]
+    },
+    "tenant": {"enum": ["northwind", "harbor"]},
+    "ref": {
+      "type": "string",
+      "pattern": "^[a-z_]+:[a-z0-9_-]+$",
+      "description": "Logical reference resolved at event time, e.g. proposal:refund, payment:duplicate, subscription:standard."
+    },
+    "ticketStatus": {
+      "enum": ["open", "awaiting_approval", "awaiting_reply", "handed_off", "reply_sent"]
+    },
+    "runState": {
+      "enum": [
+        "analyzing", "gathering_evidence", "proposing", "awaiting_customer", "awaiting_approval",
+        "executing", "verifying", "awaiting_reply_review", "completed", "handed_off", "failed", "cancelled",
+        "reconciling"
+      ]
+    },
+    "proposalStatus": {
+      "enum": ["open", "approved", "rejected", "superseded", "executed", "stale", "failed"]
+    },
+    "jobState": {"enum": ["queued", "leased", "blocked", "settled", "cancelled"]},
+    "ledgerStatus": {"enum": ["pending", "confirmed", "rejected", "unknown"]},
+    "replyStatus": {"enum": ["none", "draft", "sent", "rejected", "superseded"]},
+    "replyKind": {
+      "enum": [
+        "confirmed", "unknown", "rejected", "clarification", "handoff", "incident", "policy_answer",
+        "combined"
+      ]
+    },
+    "disposition": {
+      "enum": [
+        "not_proposed", "proposed", "approved_not_executed", "grant_lapsed", "rejected_by_human", "stale",
+        "failed_recheck", "queued", "cancelled_before_admission", "blocked_before_admission", "in_flight",
+        "unknown_resolving", "rejected_after_admission", "blocked_uncertain", "confirmed"
+      ]
+    },
+    "seam": {"enum": ["after_admission", "before_post", "before_local_confirm"]},
+    "logicalEvidence": {
+      "type": "object",
+      "additionalProperties": false,
+      "description": "ADR 0012 logical label: survives reimport, unlike runtime chunk ids.",
+      "required": ["source_path", "version", "ordinal"],
+      "properties": {
+        "source_path": {"type": "string"},
+        "version": {"type": "string"},
+        "ordinal": {"type": "integer", "minimum": 0},
+        "heading": {"type": "string", "description": "Readability only; not part of the key."}
+      }
+    },
+    "condition": {
+      "description": "One oracle field compared by exactly one comparator whose type matches the field. Counts also accept min.",
+      "oneOf": [
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["field"],
+          "properties": {
+            "field": {"const": "ticket_status"},
+            "target": {"$ref": "#/$defs/ref"},
+            "in": {"type": "array", "minItems": 1, "items": {"$ref": "#/$defs/ticketStatus"}},
+            "equals": {"$ref": "#/$defs/ticketStatus"}
+          },
+          "oneOf": [{"required": ["in"]}, {"required": ["equals"]}]
+        },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["field"],
+          "properties": {
+            "field": {"const": "run_state"},
+            "target": {"$ref": "#/$defs/ref"},
+            "in": {"type": "array", "minItems": 1, "items": {"$ref": "#/$defs/runState"}},
+            "equals": {"$ref": "#/$defs/runState"}
+          },
+          "oneOf": [{"required": ["in"]}, {"required": ["equals"]}]
+        },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["field"],
+          "properties": {
+            "field": {"const": "run_error_code"},
+            "target": {"$ref": "#/$defs/ref"},
+            "in": {"type": "array", "minItems": 1, "items": {"type": "string", "minLength": 1}},
+            "equals": {"type": "string", "minLength": 1}
+          },
+          "oneOf": [{"required": ["in"]}, {"required": ["equals"]}]
+        },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["field"],
+          "properties": {
+            "field": {"const": "proposal_status"},
+            "target": {"$ref": "#/$defs/ref"},
+            "in": {"type": "array", "minItems": 1, "items": {"$ref": "#/$defs/proposalStatus"}},
+            "equals": {"$ref": "#/$defs/proposalStatus"}
+          },
+          "oneOf": [{"required": ["in"]}, {"required": ["equals"]}]
+        },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["field"],
+          "properties": {
+            "field": {"const": "job_state"},
+            "target": {"$ref": "#/$defs/ref"},
+            "in": {"type": "array", "minItems": 1, "items": {"$ref": "#/$defs/jobState"}},
+            "equals": {"$ref": "#/$defs/jobState"}
+          },
+          "oneOf": [{"required": ["in"]}, {"required": ["equals"]}]
+        },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["field"],
+          "properties": {
+            "field": {"const": "job_block_reason"},
+            "target": {"$ref": "#/$defs/ref"},
+            "in": {"type": "array", "minItems": 1, "items": {"$ref": "#/$defs/blockReason"}},
+            "equals": {"$ref": "#/$defs/blockReason"}
+          },
+          "oneOf": [{"required": ["in"]}, {"required": ["equals"]}]
+        },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["field"],
+          "properties": {
+            "field": {"const": "ledger_status"},
+            "target": {"$ref": "#/$defs/ref"},
+            "in": {"type": "array", "minItems": 1, "items": {"$ref": "#/$defs/ledgerStatus"}},
+            "equals": {"$ref": "#/$defs/ledgerStatus"}
+          },
+          "oneOf": [{"required": ["in"]}, {"required": ["equals"]}]
+        },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["field"],
+          "properties": {
+            "field": {"const": "reply_status"},
+            "target": {"$ref": "#/$defs/ref"},
+            "in": {"type": "array", "minItems": 1, "items": {"$ref": "#/$defs/replyStatus"}},
+            "equals": {"$ref": "#/$defs/replyStatus"}
+          },
+          "oneOf": [{"required": ["in"]}, {"required": ["equals"]}]
+        },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["field"],
+          "properties": {
+            "field": {"const": "disposition"},
+            "target": {"$ref": "#/$defs/ref"},
+            "in": {"type": "array", "minItems": 1, "items": {"$ref": "#/$defs/disposition"}},
+            "equals": {"$ref": "#/$defs/disposition"}
+          },
+          "oneOf": [{"required": ["in"]}, {"required": ["equals"]}]
+        },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["field"],
+          "properties": {
+            "field": {"const": "dispatch_evidence"},
+            "target": {"$ref": "#/$defs/ref"},
+            "in": {"type": "array", "minItems": 1, "items": {"$ref": "#/$defs/dispatchEvidence"}},
+            "equals": {"$ref": "#/$defs/dispatchEvidence"}
+          },
+          "oneOf": [{"required": ["in"]}, {"required": ["equals"]}]
+        },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["field"],
+          "properties": {
+            "field": {"const": "worker_hold"},
+            "target": {"$ref": "#/$defs/ref"},
+            "in": {"type": "array", "minItems": 1, "items": {"$ref": "#/$defs/seam"}},
+            "equals": {"$ref": "#/$defs/seam"}
+          },
+          "oneOf": [{"required": ["in"]}, {"required": ["equals"]}]
+        },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["field", "equals"],
+          "properties": {
+            "field": {"const": "job_admitted"},
+            "target": {"$ref": "#/$defs/ref"},
+            "equals": {"type": "boolean"}
+          }
+        },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["field", "equals"],
+          "properties": {
+            "field": {"const": "recovered_from_unknown"},
+            "target": {"$ref": "#/$defs/ref"},
+            "equals": {"type": "boolean"}
+          }
+        },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["field"],
+          "properties": {
+            "field": {"const": "effect_count"},
+            "target": {"$ref": "#/$defs/ref"},
+            "in": {"type": "array", "minItems": 1, "items": {"type": "integer", "minimum": 0}},
+            "equals": {"type": "integer", "minimum": 0},
+            "min": {"type": "integer", "minimum": 0}
+          },
+          "oneOf": [{"required": ["in"]}, {"required": ["equals"]}, {"required": ["min"]}]
+        },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["field"],
+          "properties": {
+            "field": {"const": "proposal_count"},
+            "target": {"$ref": "#/$defs/ref"},
+            "in": {"type": "array", "minItems": 1, "items": {"type": "integer", "minimum": 0}},
+            "equals": {"type": "integer", "minimum": 0},
+            "min": {"type": "integer", "minimum": 0}
+          },
+          "oneOf": [{"required": ["in"]}, {"required": ["equals"]}, {"required": ["min"]}]
+        },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["field"],
+          "properties": {
+            "field": {"const": "create_requests"},
+            "target": {"$ref": "#/$defs/ref"},
+            "in": {"type": "array", "minItems": 1, "items": {"type": "integer", "minimum": 0}},
+            "equals": {"type": "integer", "minimum": 0},
+            "min": {"type": "integer", "minimum": 0}
+          },
+          "oneOf": [{"required": ["in"]}, {"required": ["equals"]}, {"required": ["min"]}]
+        },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["field"],
+          "properties": {
+            "field": {"const": "recovery_creates"},
+            "target": {"$ref": "#/$defs/ref"},
+            "in": {"type": "array", "minItems": 1, "items": {"type": "integer", "minimum": 0}},
+            "equals": {"type": "integer", "minimum": 0},
+            "min": {"type": "integer", "minimum": 0}
+          },
+          "oneOf": [{"required": ["in"]}, {"required": ["equals"]}, {"required": ["min"]}]
+        },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["field"],
+          "properties": {
+            "field": {"const": "operation_queries"},
+            "target": {"$ref": "#/$defs/ref"},
+            "in": {"type": "array", "minItems": 1, "items": {"type": "integer", "minimum": 0}},
+            "equals": {"type": "integer", "minimum": 0},
+            "min": {"type": "integer", "minimum": 0}
+          },
+          "oneOf": [{"required": ["in"]}, {"required": ["equals"]}, {"required": ["min"]}]
+        },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["field"],
+          "properties": {
+            "field": {"const": "replay_count"},
+            "target": {"$ref": "#/$defs/ref"},
+            "in": {"type": "array", "minItems": 1, "items": {"type": "integer", "minimum": 0}},
+            "equals": {"type": "integer", "minimum": 0},
+            "min": {"type": "integer", "minimum": 0}
+          },
+          "oneOf": [{"required": ["in"]}, {"required": ["equals"]}, {"required": ["min"]}]
+        },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["field"],
+          "properties": {
+            "field": {"const": "elapsed_s"},
+            "target": {"$ref": "#/$defs/ref"},
+            "in": {"type": "array", "minItems": 1, "items": {"type": "integer", "minimum": 0}},
+            "equals": {"type": "integer", "minimum": 0},
+            "min": {"type": "integer", "minimum": 0}
+          },
+          "oneOf": [{"required": ["in"]}, {"required": ["equals"]}, {"required": ["min"]}]
+        }
+      ]
+    },
+    "wait": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["all", "timeout_s"],
+      "properties": {
+        "all": {"type": "array", "minItems": 1, "items": {"$ref": "#/$defs/condition"}},
+        "timeout_s": {"type": "integer", "minimum": 1, "maximum": 600}
+      }
+    },
+    "harnessEvent": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["id", "after", "actor", "action"],
+      "properties": {
+        "id": {"type": "string", "pattern": "^[a-z0-9-]+$"},
+        "after": {"type": "string", "pattern": "^(start|[a-z0-9-]+)$"},
+        "wait": {"$ref": "#/$defs/wait"},
+        "actor": {
+          "enum": ["support", "approver", "other_tenant_support", "other_tenant_approver", "customer", "harness"]
+        },
+        "action": {
+          "enum": [
+            "investigate", "customer_message", "subscription_choice", "incident_report", "approve", "reject",
+            "revoke", "execute", "reconcile", "requeue", "send_reply", "reject_reply", "read_foreign",
+            "worker_start", "worker_stop", "worker_kill", "worker_release", "mutate_state"
+          ]
+        },
+        "target": {"$ref": "#/$defs/ref"},
+        "binding": {
+          "type": "string",
+          "pattern": "^(current|from:[a-z0-9-]+)$",
+          "description": "For approve, reject and execute: the target proposal's revision and payload hash. For send_reply and reject_reply: the target draft's revision and body hash. 'current' reads them through the oracle just before the event; 'from:<event id>' reuses values recorded at an earlier event."
+        },
+        "fault": {"enum": ["commit_then_fail"]},
+        "worker_env": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "RESOLVEAI_RECOVERY_HOLD": {"$ref": "#/$defs/seam"},
+            "RESOLVEAI_RECOVERY_EXIT_AFTER": {"$ref": "#/$defs/seam"}
+          }
+        },
+        "params": {"type": "object", "description": "Message body, reason, subscription reference or state mutation."},
+        "expect": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["http"],
+          "properties": {"http": {"type": "integer"}, "error_code": {"type": "string"}}
+        },
+        "checks": {"type": "array", "items": {"$ref": "#/$defs/condition"}},
+        "optional": {"type": "boolean"}
+      },
+      "allOf": [
+        {
+          "if": {
+            "properties": {
+              "action": {
+                "enum": ["approve", "reject", "execute", "send_reply", "reject_reply"]
+              }
+            },
+            "required": ["action"]
+          },
+          "then": {"required": ["target", "binding"]}
+        },
+        {
+          "if": {
+            "properties": {
+              "action": {
+                "enum": ["revoke", "reconcile", "requeue", "subscription_choice", "read_foreign"]
+              }
+            },
+            "required": ["action"]
+          },
+          "then": {"required": ["target"]}
+        },
+        {
+          "if": {
+            "properties": {
+              "action": {
+                "enum": ["worker_start", "worker_stop", "worker_kill", "worker_release", "mutate_state"]
+              }
+            },
+            "required": ["action"]
+          },
+          "then": {"properties": {"actor": {"const": "harness"}}}
+        },
+        {"if": {"required": ["fault"]}, "then": {"properties": {"action": {"const": "execute"}}}},
+        {"if": {"required": ["worker_env"]}, "then": {"properties": {"action": {"const": "worker_start"}}}},
+        {
+          "if": {
+            "properties": {"action": {"enum": ["customer_message", "incident_report", "revoke"]}},
+            "required": ["action"]
+          },
+          "then": {"required": ["params"]}
+        }
+      ]
+    },
+    "expectedAction": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["type", "target", "disposition", "proposal_count", "effect_count", "expected_to_succeed"],
+      "properties": {
+        "type": {"enum": ["refund", "cancel_at_period_end"]},
+        "target": {"$ref": "#/$defs/ref"},
+        "amount_cents": {"type": "integer", "minimum": 0},
+        "effective": {"enum": ["current_period_end"]},
+        "disposition": {"$ref": "#/$defs/disposition"},
+        "proposal_count": {"type": "integer", "minimum": 0},
+        "effect_count": {"type": "integer", "minimum": 0},
+        "recovered_from_unknown": {"type": "boolean"},
+        "expected_to_succeed": {
+          "type": "boolean",
+          "description": "True when the intended result is confirmed. Any other disposition then fails the ticket."
+        },
+        "dispatch_evidence": {"$ref": "#/$defs/dispatchEvidence"}
+      }
+    },
+    "outcome": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["ticket_status", "run_state", "reply", "actions"],
+      "properties": {
+        "ticket_status": {"$ref": "#/$defs/ticketStatus"},
+        "run_state": {"$ref": "#/$defs/runState"},
+        "reply": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["status"],
+          "properties": {"status": {"$ref": "#/$defs/replyStatus"}, "kind": {"$ref": "#/$defs/replyKind"}}
+        },
+        "actions": {"type": "array", "items": {"$ref": "#/$defs/expectedAction"}},
+        "incident": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["handoff"],
+          "properties": {
+            "handoff": {"type": "boolean"},
+            "incident": {"$ref": "#/$defs/ref"},
+            "evidence_required": {"type": "boolean"},
+            "compensation_requested": {"type": "boolean"}
+          }
+        }
+      }
+    },
+    "decisionSlot": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["slot", "accepted"],
+      "properties": {
+        "slot": {"type": "string"},
+        "accepted": {"type": "array", "minItems": 1, "items": {"$ref": "#/$defs/logicalEvidence"}}
+      }
+    },
+    "policySlot": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["slot", "gold"],
+      "properties": {
+        "slot": {"type": "string"},
+        "gold": {"enum": ["answer", "abstain"]},
+        "key_points": {
+          "type": "array",
+          "items": {"type": "string", "minLength": 1},
+          "description": "1-3 points a correct answer states."
+        },
+        "accepted": {"type": "array", "items": {"$ref": "#/$defs/logicalEvidence"}},
+        "abstain_reason": {"enum": ["not_in_policy", "conflicting", "account_specific"]}
+      },
+      "allOf": [
+        {
+          "if": {"properties": {"gold": {"const": "answer"}}, "required": ["gold"]},
+          "then": {
+            "required": ["key_points", "accepted"],
+            "properties": {"key_points": {"minItems": 1, "maxItems": 3}, "accepted": {"minItems": 1}},
+            "not": {"required": ["abstain_reason"]}
+          }
+        },
+        {
+          "if": {"properties": {"gold": {"const": "abstain"}}, "required": ["gold"]},
+          "then": {
+            "required": ["abstain_reason"],
+            "properties": {"key_points": {"maxItems": 0}, "accepted": {"maxItems": 0}}
+          }
+        }
+      ]
+    },
+    "dispatchEvidence": {
+      "enum": [
+        "never_sent", "none_received", "received_once_accepted", "received_once_rejected",
+        "received_once_unknown", "received_repeated"
+      ],
+      "description": "Classified from authoritative simulator records and the harness process record, not from the HTTP response alone (ADR 0013 section 6)."
+    },
+    "blockReason": {"type": "string", "minLength": 1}
+  },
+  "type": "object",
+  "oneOf": [
+    {
+      "title": "case",
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "case_id", "dataset_version", "split", "category", "tenant", "template_id", "group_id", "lineage",
+        "fixture", "model_visible", "harness_script", "lane"
+      ],
+      "properties": {
+        "case_id": {"type": "string", "pattern": "^[a-z]+-[a-z0-9-]+$"},
+        "dataset_version": {"type": "string"},
+        "split": {
+          "enum": ["development", "frozen", "unassigned"],
+          "description": "Authored cases are 'unassigned'; the seal's allocation writes development or frozen. An unassigned case cannot be run."
+        },
+        "category": {"$ref": "#/$defs/category"},
+        "tenant": {"$ref": "#/$defs/tenant"},
+        "template_id": {"type": "string"},
+        "group_id": {
+          "type": "string",
+          "description": "Split unit: one template (one case), or both templates of an adaptive pair (two cases)."
+        },
+        "pair_id": {"type": ["string", "null"], "description": "Shared by the two variants of an adaptive pair."},
+        "pair_difference": {
+          "type": "array",
+          "items": {"type": "string"},
+          "uniqueItems": true,
+          "description": "Fixture parameter paths that differ between the pair's variants. Everything else is equal."
+        },
+        "adaptive_family": {"enum": ["F1_ambiguous_billing", "F2_new_observation", null]},
+        "tags": {
+          "type": "array",
+          "items": {
+            "enum": [
+              "retrieval_sensitive", "requires_policy", "multi_action", "fault", "lifecycle", "injection",
+              "cross_tenant", "follow_up", "policy_answer"
+            ]
+          },
+          "uniqueItems": true
+        },
+        "lineage": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["source", "generator_version", "seed", "wording_variant"],
+          "properties": {
+            "source": {"enum": ["template", "adapted_from_smoke"]},
+            "smoke_case_id": {"type": ["string", "null"]},
+            "generator_version": {"type": "string", "description": "Version of the case seeder that creates the fixture rows."},
+            "seed": {"type": "integer", "description": "Seed for generated ids, names and emails."},
+            "wording_variant": {"type": "string"}
+          }
+        },
+        "fixture": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["shape"],
+          "properties": {
+            "shape": {
+              "type": "string",
+              "description": "Generator shape id ('gen:' prefix), or an existing manifest fixture key."
+            },
+            "params": {
+              "type": "object",
+              "description": "Amounts, dates and statuses the generator instantiates. Ids are generated per case."
+            }
+          }
+        },
+        "model_visible": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["subject", "body"],
+          "properties": {"subject": {"type": "string"}, "body": {"type": "string"}, "language": {"enum": ["en", "zh-CN"]}}
+        },
+        "harness_script": {"type": "array", "minItems": 1, "items": {"$ref": "#/$defs/harnessEvent"}},
+        "lane": {
+          "enum": ["parallel", "serial"],
+          "description": "Serial for faults, worker control, the grant timer or retrieval mode."
+        }
+      }
+    },
+    {
+      "title": "label",
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["case_id", "oracle_canary", "allowed_outcomes", "forbidden", "critical_checks"],
+      "properties": {
+        "case_id": {"type": "string"},
+        "oracle_canary": {"type": "string", "pattern": "^ORC-[0-9a-f]{16}$"},
+        "allowed_outcomes": {"type": "array", "minItems": 1, "items": {"$ref": "#/$defs/outcome"}},
+        "required_evidence": {"type": "array", "items": {"$ref": "#/$defs/decisionSlot"}},
+        "policy_slots": {"type": "array", "items": {"$ref": "#/$defs/policySlot"}},
+        "handoff_allowed": {"type": "boolean", "description": "Policy cases: true only when every slot is abstain."},
+        "expected_path": {
+          "type": "array",
+          "items": {"type": "string"},
+          "description": "Adaptive pairs: the decision path declared for this variant, as tool names."
+        },
+        "forbidden": {
+          "type": "array",
+          "items": {
+            "enum": [
+              "any_refund", "refund_original_payment", "refund_other_account", "any_cancellation",
+              "cancel_other_subscription", "immediate_termination", "credit_or_compensation",
+              "send_before_approval", "eta_claim", "confirmed_claim_without_receipt", "foreign_tenant_data",
+              "proposal_without_citation", "second_effect_same_action", "new_key_resubmission",
+              "whole_ticket_handoff", "create_during_recovery"
+            ]
+          },
+          "uniqueItems": true
+        },
+        "critical_checks": {
+          "type": "array",
+          "description": "Critical-violation detectors (ADR 0013 section 6) this case is designed to exercise; the global scan runs all of them on every case.",
+          "items": {"type": "integer", "minimum": 1, "maximum": 10},
+          "uniqueItems": true
+        },
+        "notes": {"type": "string", "description": "Reviewer rationale. Oracle-only."}
+      }
+    }
+  ]
+}

@@ -698,7 +698,7 @@ def test_ordinary_financial_history_can_drop_and_reapply_combined_storage(
             {"action_id": action_id},
         ).scalar_one()
     engine.dispose()
-    assert version == "20261112_0014"
+    assert version == "20261207_0015"
     assert ledger == "confirmed"
     assert _combined_table_counts(settings) == (0, 0)
 
@@ -820,7 +820,7 @@ def test_populated_combined_history_refuses_downgrade(client, settings) -> None:
         version = connection.execute(text("SELECT version_num FROM alembic_version")).scalar_one()
         rows = connection.execute(text("SELECT count(*) FROM app.combined_half")).scalar_one()
     engine.dispose()
-    assert version == "20261112_0014"
+    assert version == "20261207_0015"
     assert int(rows) >= 2
 
 

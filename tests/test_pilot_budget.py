@@ -49,7 +49,7 @@ def _luna_usage(input_tokens: int, output_tokens: int, cached: int = 0) -> dict:
     return {
         "input_tokens": input_tokens,
         "output_tokens": output_tokens,
-        "input_tokens_details": {"cached_tokens": cached},
+        "input_tokens_details": {"cached_tokens": cached, "cache_write_tokens": 0},
         "output_tokens_details": {"reasoning_tokens": min(output_tokens, 10)},
     }
 

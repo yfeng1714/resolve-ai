@@ -138,7 +138,9 @@ def test_guessed_cross_tenant_objects_are_denied(client, settings) -> None:
     assert client.get(f"/tickets/{NORTHWIND_TICKET}", headers=harbor).status_code == 404
 
 
-def test_context_survives_commit_and_rollback_and_fails_closed(settings) -> None:
+def test_context_survives_commit_and_rollback_and_fails_closed(settings, seeded) -> None:
+    # Reads the demo tickets: seed them here instead of relying on the test before.
+    del seeded
     engine = make_engine(settings.api_database_url)
     with engine.connect() as connection:
         assert connection.execute(text("SELECT count(*) FROM app.ticket")).scalar_one() == 0
@@ -167,7 +169,9 @@ def test_context_survives_commit_and_rollback_and_fails_closed(settings) -> None
     engine.dispose()
 
 
-def test_api_cannot_write_another_tenant_or_rebind_an_account(settings) -> None:
+def test_api_cannot_write_another_tenant_or_rebind_an_account(settings, seeded) -> None:
+    # Reads the demo tickets: seed them here instead of relying on the test before.
+    del seeded
     engine = make_engine(settings.api_database_url)
     with engine.connect() as connection:
         _set(connection, NORTHWIND_TENANT_ID)

@@ -42,7 +42,13 @@ from resolveai.services.execution import (
 )
 from resolveai.services.input import invalidate_pending_intent
 from resolveai.services.replies import append_message
-from resolveai.settings import LiveModelBlocked, Settings, load_settings, repo_root
+from resolveai.settings import (
+    LiveModelBlocked,
+    Settings,
+    ensure_live_limits,
+    load_settings,
+    repo_root,
+)
 from resolveai.tools.client import FAULT_HEADER, SimulatorClient, accepted_fault
 
 
@@ -100,6 +106,12 @@ def _runtime_view(settings: Settings) -> dict[str, object]:
     }
 
 
+# ADR 0013 section 9. Fixed in code: ordinary settings cannot loosen them.
+LIVE_ATTEMPTS_PER_INVESTIGATION = 24
+LIVE_INVESTIGATIONS_PER_TICKET = 3
+S1_RESERVE_CACHE_TTL = "12h"
+
+
 def create_api_app(
     settings: Settings | None = None,
     live_api_key: str = "",
@@ -114,6 +126,11 @@ def create_api_app(
     app.state.auth_factory = make_session_factory(make_engine(settings.auth_database_url))
     app.state.allow_live = False
     app.state.provider_factory = FakeProvider
+    app.state.case_execution = None
+    # An evaluation harness binds (guard, captured) for the case it runs. A live
+    # provider built under ``eval_harness`` scans and records every request with that
+    # binding; without one it refuses before dispatch (ADR 0013 section 3).
+    app.state.eval_leak_binding = None
     if settings.allow_live:
         from resolveai.agent.live_models import OpenAILunaProvider
         from resolveai.agent.spend import SpendLedger
@@ -122,12 +139,36 @@ def create_api_app(
             raise LiveModelBlocked(
                 "Live mode requires the owner API key to be passed in process memory"
             )
+        ensure_live_limits(settings)
         ledger = SpendLedger(
             ledger_path or (repo_root() / "eval" / "results" / "luna-spend.json"),
             cap_micros=int(settings.llm_budget_usd * 1_000_000),
+            ticket_cap_micros=int(settings.live_ticket_cap_usd * 1_000_000),
+            attempts_per_investigation=LIVE_ATTEMPTS_PER_INVESTIGATION,
+            investigations_per_ticket=LIVE_INVESTIGATIONS_PER_TICKET,
         )
         app.state.allow_live = True
-        app.state.provider_factory = lambda: OpenAILunaProvider(ledger=ledger, api_key=live_api_key)
+
+        def live_provider() -> OpenAILunaProvider:
+            provider = OpenAILunaProvider(
+                ledger=ledger,
+                api_key=live_api_key,
+                reserve_cache_ttl=S1_RESERVE_CACHE_TTL,
+                planning=settings.agent_planning,
+                system=settings.eval_system,
+            )
+            provider.case_execution = app.state.case_execution
+            if settings.eval_harness:
+                from resolveai.agent.leak_guard import LeakGuard
+
+                binding = app.state.eval_leak_binding
+                guard, captured = binding if binding is not None else (LeakGuard(), None)
+                provider.leak_guard = guard
+                provider.captured = captured
+                provider.require_capture = True
+            return provider
+
+        app.state.provider_factory = live_provider
     app.state.tool_client_factory = SimulatorClient
     app.add_middleware(
         CORSMiddleware,

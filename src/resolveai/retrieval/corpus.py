@@ -49,8 +49,19 @@ def allowed_scopes(role: str) -> tuple[str, ...]:
     return ()
 
 
-def import_knowledge(session: Session, tenant_id: UUID, root: Path | None = None) -> int:
-    """Replace the tenant's current corpus with the files on disk."""
+def import_knowledge(
+    session: Session,
+    tenant_id: UUID,
+    root: Path | None = None,
+    tenant_slug: str | None = None,
+) -> int:
+    """Replace the tenant's corpus with the files on disk.
+
+    `root/*.md` is the shared current corpus. `root/tenants/<slug>/*.md` replaces
+    a shared file of the same name for that tenant only. `root/retired/*.md` holds
+    earlier versions: each names the `source_path` it replaced and is stored with
+    `is_current = false` and its `effective_to`, so search never returns it.
+    """
     root = root or corpus_dir()
     session.execute(
         text("DELETE FROM app.knowledge_chunk WHERE tenant_id = :tenant_id"),
@@ -61,8 +72,15 @@ def import_knowledge(session: Session, tenant_id: UUID, root: Path | None = None
         {"tenant_id": tenant_id},
     )
     count = 0
+    overrides: dict[str, Path] = {}
+    if tenant_slug:
+        tenant_dir = root / "tenants" / tenant_slug
+        overrides = {path.name: path for path in sorted(tenant_dir.glob("*.md"))}
     for path in sorted(root.glob("*.md")):
-        count += _import_file(session, tenant_id, path, root)
+        chosen = overrides.get(path.name, path)
+        count += _import_file(session, tenant_id, chosen, root, source=path.name)
+    for path in sorted((root / "retired").glob("*.md")):
+        count += _import_file(session, tenant_id, path, root, retired=True)
     return count
 
 
@@ -247,13 +265,25 @@ def get_evidence(
     return citation
 
 
-def _import_file(session: Session, tenant_id: UUID, path: Path, root: Path) -> int:
+def _import_file(
+    session: Session,
+    tenant_id: UUID,
+    path: Path,
+    root: Path,
+    *,
+    source: str | None = None,
+    retired: bool = False,
+) -> int:
     meta, body = _split_front_matter(path.read_text(encoding="utf-8"))
     access = meta.get("access", "operator")
     if access not in ACCESS_SCOPES:
         raise ValueError(f"{path.name} has an unknown access scope")
+    if retired != (meta.get("status") == "retired"):
+        raise ValueError(f"{path.name} must sit in retired/ exactly when its status is retired")
+    if retired and not (meta.get("source_path") and meta.get("effective_to")):
+        raise ValueError(f"{path.name} is retired but names no source_path or effective_to")
     document_id = uuid4()
-    source = str(path.relative_to(root))
+    source = meta.get("source_path") if retired else (source or str(path.relative_to(root)))
     session.execute(
         text(
             """
@@ -262,7 +292,7 @@ def _import_file(session: Session, tenant_id: UUID, path: Path, root: Path) -> i
                 access_scope, effective_from, effective_to, is_current, created_at
             ) VALUES (
                 :id, :tenant_id, :source_path, :title, :version, :content_hash,
-                :access_scope, :effective_from, NULL, true, :created_at
+                :access_scope, :effective_from, :effective_to, :is_current, :created_at
             )
             """
         ),
@@ -275,6 +305,8 @@ def _import_file(session: Session, tenant_id: UUID, path: Path, root: Path) -> i
             "content_hash": hashlib.sha256(body.encode("utf-8")).hexdigest(),
             "access_scope": access,
             "effective_from": meta.get("effective_from", "2026-10-01T00:00:00+00:00"),
+            "effective_to": meta.get("effective_to") if retired else None,
+            "is_current": not retired,
             "created_at": utcnow(),
         },
     )

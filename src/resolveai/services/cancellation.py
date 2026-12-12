@@ -272,9 +272,7 @@ def _uuid_text(value: Any) -> bool:
     return True
 
 
-def _require_period_end_intent(
-    session: Session, ticket_id: UUID, choice_id: UUID | None
-) -> None:
+def _require_period_end_intent(session: Session, ticket_id: UUID, choice_id: UUID | None) -> None:
     """Provider tool choice cannot skip the fixed customer-intent gates."""
     rows = session.scalars(
         select(Message)

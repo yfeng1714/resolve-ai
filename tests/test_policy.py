@@ -182,6 +182,16 @@ def test_password_hash_is_not_plaintext() -> None:
     assert not verify_password("approver-demo-pass", stored)
 
 
+def test_demo_seed_hashes_each_password_once_and_keeps_it_verifiable() -> None:
+    from resolveai.seed.demo import _demo_password_hash
+
+    first = _demo_password_hash("support-demo-pass")
+    assert _demo_password_hash("support-demo-pass") is first
+    assert verify_password("support-demo-pass", first)
+    other = _demo_password_hash("approver-demo-pass")
+    assert other != first and not verify_password("support-demo-pass", other)
+
+
 def test_conflicting_invoices_are_not_treated_as_one_duplicate() -> None:
     left = UUID("77777777-7777-4777-8777-777777777731")
     right = UUID("77777777-7777-4777-8777-777777777732")

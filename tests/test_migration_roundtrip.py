@@ -11,6 +11,7 @@ import os
 import subprocess
 import sys
 
+import pytest
 from alembic.migration import MigrationContext
 from alembic.operations import Operations
 from sqlalchemy import text
@@ -185,6 +186,9 @@ def _state(connection) -> dict[str, object]:
     }
 
 
+# Downgrading past 0007 resets the auth and worker roles' search path, and roles are
+# shared by every database on the server: no other test may run meanwhile.
+@pytest.mark.cluster_exclusive
 def test_tenant_migration_downgrades_and_reapplies(settings, seeded) -> None:
     del seeded
     engine = make_engine(settings.database_url)
@@ -192,7 +196,7 @@ def test_tenant_migration_downgrades_and_reapplies(settings, seeded) -> None:
         with engine.connect() as connection:
             before_data = _snapshot(connection)
             before = _state(connection)
-        assert before["version"] == "20261112_0014"
+        assert before["version"] == "20261207_0015"
         assert before["tenant_account"] is True
         assert before["worker_ticket"] is True
         try:
@@ -315,7 +319,7 @@ def test_tenant_migration_downgrades_and_reapplies(settings, seeded) -> None:
                 )
             ).scalar_one()
         assert restored_data == before_data
-        assert version == "20261112_0014"
+        assert version == "20261207_0015"
         assert int(forced) == 23
     finally:
         engine.dispose()
