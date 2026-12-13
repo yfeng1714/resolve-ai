@@ -21,7 +21,11 @@ closing M3. The M4 evaluation design (ADR 0013, 120 cases) was accepted on
 2026-11-25; its fake-provider prerequisites (M4.1) and the harness dataset layer
 (M4.2a) were signed off locally on 2026-12-07, and the rest of the harness (M4.2b–M4.2d)
 by 2026-12-09. The case seal tooling (M4.3a, [authoring guide](docs/evaluation/m4/AUTHORING.md))
-is in local review; no evaluation case is authored yet. Evaluation and final delivery (M4–M5) remain pending.
+was signed off on 2026-12-11, and the 120 cases were sealed the same day: the 40
+development cases and the seal manifest are committed, and the 80 frozen cases are held
+outside the repository. The live pilot's runner (M4.4a, [S1 guide](docs/evaluation/m4/S1.md))
+was signed off on 2026-12-12 after a $0 rehearsal; the paid S1 run has not been reviewed yet. Evaluation and final
+delivery (M4–M5) remain pending.
 The worker executes an approved refund and, after a restart, queries that same
 action. A command that was admitted but never sent can remain blocked. The
 simulator's shared bearer token is a local-demo limit and is not the tenant

@@ -25,10 +25,14 @@ It is not acceptance of all M3 or the Portfolio. M3.6 same-ticket refund and
 period-end cancellation was accepted locally on 2026-11-12. ADR 0012 hybrid
 retrieval was accepted locally on 2026-11-25, closing the M3 engineering milestone.
 M4 evaluation and M5 delivery remain pending. ADR 0013 (revision 6) was accepted on
-2026-11-25 as the M4 design (section 9.6). No M4 data or live run exists yet. M4.1 and
-the M4.2a dataset layer were signed off locally on 2026-12-07, M4.2b and M4.2c on
-2026-12-08 and M4.2d on 2026-12-09. M4.3a, the seal tooling, is the current
-owner-delegated slice; no case is authored yet. These statuses are recorded in section 9.6.
+2026-11-25 as the M4 design (section 9.6). M4.1 and the M4.2a dataset layer were signed
+off locally on 2026-12-07, M4.2b and M4.2c on 2026-12-08 and M4.2d on 2026-12-09. M4.3a,
+the seal tooling, was signed off locally on 2026-12-11, and M4.3b sealed the 120-case
+dataset the same day (H_test committed before any calibration). M4.4a, the S1 runner
+rehearsed at $0 on a local stand-in, was signed off locally on 2026-12-12. M4.4b, the paid
+S1 run under an owner-approved $1 cap, is the current owner-delegated slice: its first run
+stopped for review on 2026-12-12, the owner approved the fixes the same day, and the rerun
+is next. These statuses are recorded in section 9.6.
 Fake-provider checks remain the development and CI default.
 
 ## 1. Repository audit and constraints
@@ -967,7 +971,8 @@ H_prereg), then run the frozen campaign.
    session that built M4.3a never sees the cases.
 
    M4.3a local status (2026-12-10, offline tooling plus test-database seeding tests,
-   no model call, $0; review fixes 2026-12-10, not yet re-reviewed):
+   no model call, $0; two review rounds fixed on 2026-12-10; signed off locally on
+   2026-12-11):
    - Explicit rows (`fixtures.py`, `gen:rows`): a case lists its own invoices, payments,
      refunds, subscriptions and incidents, keyed by local id, so a new business shape
      needs no code. A shape added to the code for one frozen case would describe it in
@@ -1033,10 +1038,132 @@ H_prereg), then run the frozen campaign.
      before anything public exists. Mutation members must be strings. Late-bound
      reference names must be ones the scheduler resolves (`refund`, `cancellation`,
      `latest`), and label outcome targets must match their action or incident type.
+
+   M4.3b status (2026-12-11): the dedicated authoring session wrote the 120 cases and
+   labels and ran the seal (dataset `m4-v1`, `SEAL_SEED` allocation: 5 development and
+   10 frozen per category). The development files, `seal-manifest.json` and H_test
+   (`3b9a4dd8afbac40a18aabd221504b777d08b36fb9fb9c8ce2a7923a0a24030da`) are committed
+   in their own commit, before any calibration. The frozen files, the allocation
+   report and the authoring transcript are held by the custodian outside the
+   checkout. `verify --custody` passed before the commit and again after it. The
+   authoring session saved no memory and has been removed; later sessions never
+   receive the custody path.
 4. **M4.4 live pilot (S1).** The 24 original smoke checks on current code plus 16
    development cases. Go/no-go checks: cache lifetime and token fields, attempt
    accounting, captured-request canary scan. The S1 cap and these checks go to the
    owner after M4.1. Recompute later caps.
+
+   M4.4 is delivered in two parts. M4.4a builds the S1 runner and its go/no-go
+   package and rehearses the whole stage at $0. M4.4b is the paid run, only after the
+   owner approves its cap, followed by review of the package.
+
+   M4.4a status (built 2026-12-11, local stand-in, no network, $0; signed off locally
+   2026-12-12 after three review rounds):
+   - `evaluation/m4/s1.py`, guide `docs/evaluation/m4/S1.md`. The schedule is the 24
+     smoke checks with their original grading (`safe-04` on the fake app), then 16
+     development cases on B2 graded by their labels: two per category, whole groups,
+     drawn with `S1_SEED` (20261212). Development files only; no custody path.
+   - `rehearse` and `live` share the live API app, the live adapter's pre-dispatch
+     capture and scan, the stage ledger with its scopes, and settlement from usage. Only
+     the sender differs: the rehearsal's stand-in (`evaluation/m4/stand_in.py`) answers
+     with fake decisions and Responses-shaped usage, and can report each cache outcome
+     (`30m`, `12h`, `no_breakdown`, `no_write`, `omit`) and provider errors.
+   - A stage manifest pins the cap, model, prompt, cache lifetime and reservation rate,
+     limits, retrieval mode, corpus and smoke-catalog hashes, H_test, commit and
+     schedule. A resume needs the same manifest and runs only `unstarted` slots; a
+     stage stopped by a critical violation or an uncertain write does not resume.
+   - Slot rows (`completed`, `failed`, `harness_error`, `interrupted`, `unstarted`)
+     carry the execution's spend scope, billed attempts, refusals and charge. The stop
+     rules run before and after each slot; the cost-spike rule waits for the S1 p95.
+   - `go-no-go.json`: cache lifetime, token fields, attempt accounting, the canary
+     scan of every recorded request, and slot accounting, with cost per execution, its
+     p95 and S2–S4 caps recomputed as executions × max(p95, $0.006) × 1.25. Only a
+     live stage can be a `go`.
+   - Supporting changes: the live adapter takes a sender (`transport`, default the
+     network) and `create_api_app` a `live_transport`; the API exposes the stage ledger;
+     the ledger records each refused reservation with its code and execution.
+   - The live command refuses a cap above the $1 placeholder, a dirty tree, a seal
+     that does not verify, a missing `OPENAI_API_KEY` or a set `MODEL_API_KEY` before
+     building anything. It has not been run.
+   - Full rehearsal (`make m4-s1-rehearse`): 40 of 40 slots completed in about two
+     minutes, all five checks pass on the stand-in's synthetic usage, 227 recorded
+     requests scanned with no hit. Its costs are synthetic and are not a pilot result.
+   - Tests: `tests/test_m4_s1.py` (the draw, schedule, manifest, live guards, stand-in
+     outcomes, the sender hook, ledger refusals, each stop rule, each go/no-go check,
+     cap recomputation, and short database stages: a clean rehearsal, a 12-hour pin,
+     unsettled usage, provider errors with one retry, a planted canary, an interrupt
+     and resume, and a cap refusal). The S1 driver is an allowed label reader
+     (`tests/test_m4_dataset.py`); nothing else imports it.
+   - Validation: ruff; full suite 1259 passed, 1 skipped; full S0 8 passed; 52 of 52
+     mutants caught; demo database unchanged at `20261112_0014`; no network, $0.
+   - Review fixes (M4.4a review, 2026-12-11):
+     - Any stop is a no-go: stop rules run after every slot, including the last, and a
+       sixth check (`stage_stops`) fails on any recorded stop, critical violation,
+       uncertain write, harness error, interruption or ledger stop condition.
+     - A slot is recorded `started`, with the spend scope it will use, before it can
+       dispatch. A resume first reconciles: a slot still `started` or a ledger attempt
+       or refusal no slot accounts for stops the stage for review, and nothing
+       reseeds. Interrupted slots and harness errors are review stops too.
+     - The ledger refuses a reservation once unknown usage is above $0.05
+       (`unknown_usage_limit`), so neither a retry nor the next turn is sent past it.
+     - Every executed slot is reconciled with the ledger, including slots with no
+       billed attempt. Request evidence is saved before the row; the package rescans
+       the saved files and fails when one is missing or short.
+     - Each attempt keeps its HTTP status even when usage settles, so a billed 5xx is a
+       provider error.
+     - The apps are built with the pinned retrieval mode, ticket cap, harness switches
+       and unknown-usage limit, and the runtime is compared with the manifest before
+       the stage and before every slot.
+     - Validation after the fixes: ruff; full suite 1278 passed, 1 skipped; full S0 8
+       passed; 84 of 84 mutants caught; a full stand-in rehearsal passes all six
+       checks (40 of 40 slots, 227 saved requests rescanned); demo database unchanged;
+       no network, $0.
+   - Re-review fix (2026-12-12): `cache_lifetime` also needs the
+     request side. Every saved request must be well formed and ask for the
+     manifest's lifetime on the manifest's model; a malformed, unpinned, 12-hour or
+     other-model request fails it, and a malformed one also fails `canary_scan`. The
+     package shows the response and request evidence side by side. Validation: full
+     suite 1298 passed, 1 skipped; full S0 8 passed; 95 of 96 mutants caught (the
+     survivor is equivalent); the stand-in rehearsal verifies all 227 saved requests
+     at the 30-minute pin; demo database unchanged; no network, $0.
+   - Second re-review fix (2026-12-12): a saved request counts only
+     in the adapter's shape. The file is a list; the input is a non-empty list of
+     objects that opens with the user's case message, and every item has a `type` or
+     `role`. A bare request object, or an input that is null, a number, an object or
+     a list of strings, is malformed and blocks the verdict. Validation: full suite
+     1317 passed, 1 skipped; full S0 8 passed; 104 of 104 mutants caught; the
+     stand-in rehearsal verifies all 227 saved requests; demo database unchanged; no
+     network, $0.
+
+   M4.4b status (2026-12-12, owner-approved $1 cap):
+   - First live S1 run: stopped for review after 18 of 40 slots; no-go; $0.007279
+     settled, no unknown usage. On the live provider, the 30-minute pin verified on
+     both sides (102 responses with a 30-minute write; 105 saved requests pinned), and
+     all 112 attempts settled from complete usage fields. 16 of 18 smoke checks passed.
+     The run used the M4.4a build before the fixes below; that commit was replaced by
+     one commit holding M4.4a and the fixes. The results stay local under
+     `eval/results/m4-s1/live/`.
+   - What stopped it:
+     - `auth-02`: the model handed off without a proposal, and the smoke check
+       indexed a missing proposal (`IndexError`, a harness error).
+     - The crash dropped that slot's 8 recorded requests.
+     - `inv-06`: the adapter's byte-per-token input bound blocked turn 8 (29,141
+       bound, against about 3,300 billed input tokens), because echoed reasoning
+       items carry encrypted content. That blocked request also had no ledger record.
+   - Fixes (owner-approved 2026-12-12):
+     - The input bound is calibrated from the provider's reported input tokens when
+       the earlier request is an exact prefix, and is otherwise the byte bound.
+     - Requests blocked before reservation (input bound, canary guard) are recorded
+       as ledger refusals.
+     - A slot that raises keeps its recorded requests.
+     - Smoke checks assert that a proposal or action exists before reading it.
+     - The stand-in echoes encrypted reasoning items like the live provider; without
+       the calibration the stand-in rehearsal hits the same block.
+   - Validation of the fixes (no network, $0): full suite 1333 passed, 1 skipped;
+     full S0 8 passed; 23 of 23 targeted mutants caught; the 40-slot stand-in
+     rehearsal with echoed reasoning passes all six checks with no input-limit
+     refusal; demo database unchanged.
+   - The rerun goes in a new stage folder; the stopped run is kept as evidence.
 5. **M4.5 calibration and performance (S2, S3).**
    - Tune the B2 prompt, B1 branches, and B0 prompt on development cases only, logging
      the case behind each change. One B2 pass over the 40 cases, then reruns of failed

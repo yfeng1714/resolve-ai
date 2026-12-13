@@ -1,6 +1,7 @@
 import secrets
-from collections.abc import Iterator
+from collections.abc import Callable, Iterator
 from pathlib import Path
+from typing import Any
 from uuid import UUID
 
 from fastapi import Depends, FastAPI, Request, Response
@@ -116,7 +117,9 @@ def create_api_app(
     settings: Settings | None = None,
     live_api_key: str = "",
     ledger_path: Path | None = None,
+    live_transport: Callable[[Any], Any] | None = None,
 ) -> FastAPI:
+    """``live_transport`` builds a sender for each live provider; None is the network."""
     settings = settings or load_settings()
     app = FastAPI(title="ResolveAI")
     app.state.settings = settings
@@ -127,6 +130,7 @@ def create_api_app(
     app.state.allow_live = False
     app.state.provider_factory = FakeProvider
     app.state.case_execution = None
+    app.state.spend_ledger = None
     # An evaluation harness binds (guard, captured) for the case it runs. A live
     # provider built under ``eval_harness`` scans and records every request with that
     # binding; without one it refuses before dispatch (ADR 0013 section 3).
@@ -148,6 +152,7 @@ def create_api_app(
             investigations_per_ticket=LIVE_INVESTIGATIONS_PER_TICKET,
         )
         app.state.allow_live = True
+        app.state.spend_ledger = ledger
 
         def live_provider() -> OpenAILunaProvider:
             provider = OpenAILunaProvider(
@@ -158,6 +163,8 @@ def create_api_app(
                 system=settings.eval_system,
             )
             provider.case_execution = app.state.case_execution
+            if live_transport is not None:
+                provider.transport = live_transport(provider)
             if settings.eval_harness:
                 from resolveai.agent.leak_guard import LeakGuard
 

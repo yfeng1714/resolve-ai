@@ -33,6 +33,12 @@ class ScopeLimit(LiveModelBlocked):
     code = "budget_exhausted"
 
 
+class UnknownUsageLimit(LiveModelBlocked):
+    """Usage the stage cannot settle is above its limit. No call was sent."""
+
+    code = "unknown_usage_limit"
+
+
 @dataclass
 class Reservation:
     request_id: str
@@ -48,8 +54,13 @@ class SpendLedger:
         ticket_cap_micros: int | None = None,
         attempts_per_investigation: int | None = None,
         investigations_per_ticket: int | None = None,
+        unknown_limit_micros: int | None = None,
     ) -> None:
         self.path = path
+        # A stage stops once its unknown usage exceeds this (ADR 0013 section 9). It is
+        # checked before every reservation, so neither a retry nor the next turn of the
+        # same execution is sent past it.
+        self.unknown_limit_micros = unknown_limit_micros
         self.cap_micros = cap_micros
         self.ticket_cap_micros = ticket_cap_micros
         self.attempts_per_investigation = attempts_per_investigation
@@ -94,16 +105,37 @@ class SpendLedger:
         with self._lock():
             state = self._read()
             used = int(state["settled_micros"]) + int(state["unknown_micros"])
-            if state.get("breached"):
-                raise BudgetCeiling(
-                    "A previous request settled above its reservation. No call was sent."
-                )
-            if used + reserved_micros > self.cap_micros:
-                raise BudgetCeiling(
-                    "The next request would exceed the spending ceiling. No call was sent."
-                )
             scope = _scope(ticket, case_execution)
-            self._check_scopes(state["entries"], reserved_micros, scope, investigation)
+            try:
+                if state.get("breached"):
+                    raise BudgetCeiling(
+                        "A previous request settled above its reservation. No call was sent."
+                    )
+                if used + reserved_micros > self.cap_micros:
+                    raise BudgetCeiling(
+                        "The next request would exceed the spending ceiling. No call was sent."
+                    )
+                limit = self.unknown_limit_micros
+                if limit is not None and int(state["unknown_micros"]) > limit:
+                    raise UnknownUsageLimit(
+                        "Unknown usage is above the stage limit. No call was sent."
+                    )
+                self._check_scopes(state["entries"], reserved_micros, scope, investigation)
+            except LiveModelBlocked as exc:
+                # A refusal is evidence too: the stage stops on a cap refusal (ADR 0013
+                # section 9), and S1 reports each scope refusal with its execution.
+                state.setdefault("refusals", []).append(
+                    {
+                        "code": getattr(exc, "code", "live_model_blocked"),
+                        "reason": str(exc),
+                        "reserved_micros": reserved_micros,
+                        "ticket": ticket,
+                        "investigation": investigation,
+                        "case_execution": case_execution,
+                    }
+                )
+                self._write(state)
+                raise
             request_id = uuid4().hex
             state["unknown_micros"] = int(state["unknown_micros"]) + reserved_micros
             state["entries"].append(
@@ -196,6 +228,33 @@ class SpendLedger:
                     "The next request would exceed this ticket's spending limit. No call was sent."
                 )
 
+    def record_refusal(
+        self,
+        *,
+        code: str,
+        reason: str,
+        reserved_micros: int = 0,
+        input_bound: int | None = None,
+        ticket: str | None = None,
+        investigation: str | None = None,
+        case_execution: str | None = None,
+    ) -> None:
+        """Record a request the sender blocked before reserving: nothing was sent."""
+        with self._lock():
+            state = self._read()
+            refusal: dict[str, object] = {
+                "code": code,
+                "reason": reason,
+                "reserved_micros": reserved_micros,
+                "ticket": ticket,
+                "investigation": investigation,
+                "case_execution": case_execution,
+            }
+            if input_bound is not None:
+                refusal["input_bound"] = input_bound
+            state.setdefault("refusals", []).append(refusal)
+            self._write(state)
+
     def summary(self) -> dict:
         with self._lock():
             state = self._read()
@@ -204,10 +263,12 @@ class SpendLedger:
             "ticket_cap_micros": self.ticket_cap_micros,
             "attempts_per_investigation": self.attempts_per_investigation,
             "investigations_per_ticket": self.investigations_per_ticket,
+            "unknown_limit_micros": self.unknown_limit_micros,
             "settled_micros": int(state["settled_micros"]),
             "unknown_micros": int(state["unknown_micros"]),
             "breached": bool(state.get("breached")),
             "entries": list(state["entries"]),
+            "refusals": list(state.get("refusals") or []),
         }
 
     @contextmanager

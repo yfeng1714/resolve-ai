@@ -7,6 +7,7 @@ copied into run reasons or the saved trace.
 from __future__ import annotations
 
 import json
+from dataclasses import dataclass
 from typing import Any
 from uuid import uuid4
 
@@ -17,6 +18,7 @@ from resolveai.agent.pricing import (
     INPUT_TOKEN_LIMIT,
     LUNA_CACHE_TTL,
     MAX_OUTPUT_TOKENS,
+    PER_ITEM_OVERHEAD_TOKENS,
     cache_ttl_evidence,
     deepseek_dispatch_allowed,
     flash_actual,
@@ -312,6 +314,11 @@ class LiveToolModel:
         self.captured: list[dict[str, Any]] | None = None
         # Evaluation requests must be recorded: without a capture, nothing is sent.
         self.require_capture = False
+        # Sends one request; None is the real network. The S1 rehearsal passes a
+        # local stand-in so the whole live path runs at $0 (ADR 0013 section 9).
+        self.transport: Any = None
+        # The last request whose input tokens the provider reported, for the bound.
+        self._calibration: _Calibration | None = None
 
     def next_action(self, snapshot: RunSnapshot) -> ProviderAction:
         # The runner decides which tools this phase offers (arm exclusions, plan-once).
@@ -372,13 +379,56 @@ class LiveToolModel:
                 {"payload": json.loads(json.dumps(payload, default=str)), "permitted": self._tools}
             )
         if self.leak_guard is not None:
-            self.leak_guard.check_outgoing(payload)
+            try:
+                self.leak_guard.check_outgoing(payload)
+            except LiveModelBlocked as exc:
+                self._refuse(getattr(exc, "code", "oracle_leak_blocked"), str(exc), 0)
+                raise
+
+    def _refuse(self, code: str, reason: str, bound: int) -> None:
+        """Record a request blocked before reservation, so it is accounted for."""
+        if self.ledger is None:  # an adapter without spend (the fake path)
+            return
+        self.ledger.record_refusal(
+            code=code,
+            reason=reason,
+            reserved_micros=0,
+            input_bound=bound,
+            ticket=self.ticket_ref,
+            investigation=self.investigation_id,
+            case_execution=self.case_execution,
+        )
+
+    def input_bound(self, payload: dict[str, Any]) -> int:
+        """Upper bound on the input tokens of ``payload``.
+
+        Without calibration it is one token per UTF-8 byte (``input_token_bound``).
+        Once the provider has reported the input tokens of an earlier request in this
+        conversation, and that request is an exact prefix of this one (same
+        instructions, tools and settings; its items are this request's first items),
+        the bound is that reported count plus the new items at one token per byte.
+        Echoed reasoning items carry encrypted content, so the byte bound alone grows
+        several times faster than billed input. The smaller of the two is used.
+        """
+        full = _input_bound(payload)
+        calibration = self._calibration
+        if calibration is None:
+            return full
+        frame, items = _payload_shape(payload)
+        known = len(calibration.items)
+        if frame != calibration.frame or tuple(items[:known]) != calibration.items:
+            return full
+        added = items[known:]
+        extra = sum(len(item.encode("utf-8")) + 2 for item in added)
+        return min(full, calibration.tokens + extra + PER_ITEM_OVERHEAD_TOKENS * len(added))
 
     def _post(self, url: str, payload: dict[str, Any]) -> dict[str, Any]:
         self._before_send(payload)
-        bound = _input_bound(payload)
+        bound = self.input_bound(payload)
         if bound > INPUT_TOKEN_LIMIT:
-            raise LiveModelBlocked("Input bound exceeds the pilot limit. No call was sent.")
+            message = "Input bound exceeds the pilot limit. No call was sent."
+            self._refuse("input_limit", message, bound)
+            raise LiveModelBlocked(message)
         last_error = "request failed"
         for _attempt in range(2):
             try:
@@ -399,8 +449,9 @@ class LiveToolModel:
             case_execution=self.case_execution,
         )
         started = utcnow()
+        send = self.transport or httpx.post
         try:
-            response = httpx.post(
+            response = send(
                 url,
                 headers={
                     "Authorization": f"Bearer {self.api_key}",
@@ -429,6 +480,8 @@ class LiveToolModel:
         over = priced is not None and (
             priced.micros > reserved or output_tokens > MAX_OUTPUT_TOKENS
         )
+        # The HTTP outcome is kept whether or not usage settles: a billed 5xx is still a
+        # provider error for the stage's stop rules and its report.
         if priced is None:
             self.ledger.reconcile(
                 reservation.request_id,
@@ -441,9 +494,13 @@ class LiveToolModel:
                 reservation.request_id,
                 actual_micros=priced.micros,
                 estimated=priced.estimated,
-                usage={**priced.detail, **evidence},
+                usage={**priced.detail, **evidence, "http_status": response.status_code},
                 over_reservation=over,
             )
+            reported = priced.detail.get("input_tokens")
+            if isinstance(reported, int) and not isinstance(reported, bool) and reported > 0:
+                frame, items = _payload_shape(payload)
+                self._calibration = _Calibration(frame, tuple(items), reported)
         self.calls.append(
             {
                 "provider": self.provider_name,
@@ -753,6 +810,22 @@ def _json_body(response: httpx.Response) -> dict[str, Any]:
     except json.JSONDecodeError:
         return {}
     return parsed if isinstance(parsed, dict) else {}
+
+
+@dataclass(frozen=True)
+class _Calibration:
+    frame: str
+    items: tuple[str, ...]
+    tokens: int
+
+
+def _payload_shape(payload: dict[str, Any]) -> tuple[str, list[str]]:
+    """The payload without its conversation items, and each item, serialized."""
+    key = "input" if isinstance(payload.get("input"), list) else "messages"
+    items = payload.get(key) if isinstance(payload.get(key), list) else []
+    rest = {name: value for name, value in payload.items() if name != key}
+    frame = json.dumps(rest, sort_keys=True, default=str)
+    return frame, [json.dumps(item, sort_keys=True, default=str) for item in items]
 
 
 def _input_bound(payload: dict[str, Any]) -> int:

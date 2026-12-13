@@ -323,6 +323,9 @@ LABEL_READERS = {
     "resolveai.evaluation.m4.labels",
     "resolveai.evaluation.m4.semantic",
     "resolveai.evaluation.m4.seal",
+    # The S1 stage driver grades development cases, so it loads their labels. No other
+    # module imports it: one that did would reach the loader and fail this test.
+    "resolveai.evaluation.m4.s1",
 }
 
 

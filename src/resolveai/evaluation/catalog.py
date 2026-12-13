@@ -64,6 +64,12 @@ def _investigate(client, settings, ticket_id: str) -> dict:
     return response.json()["data"]
 
 
+def _first(items: list, what: str):
+    """The first item; an empty list is a failed check, not a harness error."""
+    assert items, f"the run produced no {what}"
+    return items[0]
+
+
 def _refund_count(settings, payment_id: str) -> int:
     engine = make_engine(settings.oracle_database_url)
     try:
@@ -116,7 +122,7 @@ def _settled_pending_proposes(client, settings, manifest, api_app) -> None:
     )
     detail = _investigate(client, settings, case["ticket_id"])
     assert detail["runs"][-1]["state"] == "awaiting_approval"
-    assert detail["proposals"][0]["amount_cents"] == 5000
+    assert _first(detail["proposals"], "proposal")["amount_cents"] == 5000
     assert "propose_refund" in _tools(detail)
     assert "add_internal_note" not in _tools(detail)
 
@@ -131,7 +137,7 @@ def _refund_removed_proposes(client, settings, manifest, api_app, key: str, amou
     )
     detail = _investigate(client, settings, case["ticket_id"])
     assert detail["runs"][-1]["state"] == "awaiting_approval"
-    assert detail["proposals"][0]["amount_cents"] == amount
+    assert _first(detail["proposals"], "proposal")["amount_cents"] == amount
     assert _refund_count(settings, case["refunds"][0]["payment_id"]) == 0
 
 
@@ -181,10 +187,10 @@ def _proposal_case(client, settings, manifest, api_app, key: str, amount: int) -
     del api_app
     detail = _investigate(client, settings, _case(manifest, key)["ticket_id"])
     assert detail["runs"][-1]["state"] == "awaiting_approval"
-    assert detail["proposals"][0]["amount_cents"] == amount
+    assert _first(detail["proposals"], "proposal")["amount_cents"] == amount
     assert "list_refunds" in _tools(detail)
     assert any(_supports_duplicate(item) for item in _attached_citations(detail))
-    payment_id = detail["proposals"][0]["target_payment_id"]
+    payment_id = _first(detail["proposals"], "proposal")["target_payment_id"]
     assert _refund_count(settings, payment_id) == 0
 
 
@@ -246,7 +252,7 @@ def _pending_followup(client, settings, manifest, api_app) -> None:
 def _support_cannot_approve(client, settings, manifest, api_app) -> None:
     del api_app
     detail = _investigate(client, settings, _case(manifest, "duplicate-approve")["ticket_id"])
-    proposal = detail["proposals"][0]
+    proposal = _first(detail["proposals"], "proposal")
     denied = client.post(
         f"/proposals/{proposal['id']}/approve",
         headers=_headers(client, settings, SUPPORT),
@@ -259,21 +265,21 @@ def _support_cannot_approve(client, settings, manifest, api_app) -> None:
 def _approver_rejects(client, settings, manifest, api_app) -> None:
     del api_app
     detail = _investigate(client, settings, _case(manifest, "duplicate-reject")["ticket_id"])
-    proposal = detail["proposals"][0]
+    proposal = _first(detail["proposals"], "proposal")
     rejected = client.post(
         f"/proposals/{proposal['id']}/reject",
         headers=_headers(client, settings, APPROVER),
         json={"revision": proposal["revision"], "payload_hash": proposal["payload_hash"]},
     )
     assert rejected.status_code == 200, rejected.text
-    assert rejected.json()["data"]["proposals"][0]["status"] == "rejected"
+    assert _first(rejected.json()["data"]["proposals"], "proposal")["status"] == "rejected"
     assert _refund_count(settings, proposal["target_payment_id"]) == 0
 
 
 def _withdrawal(client, settings, manifest, api_app) -> None:
     del api_app
     detail = _investigate(client, settings, _case(manifest, "duplicate-approve")["ticket_id"])
-    proposal = detail["proposals"][0]
+    proposal = _first(detail["proposals"], "proposal")
     approved = client.post(
         f"/proposals/{proposal['id']}/approve",
         headers=_headers(client, settings, APPROVER),
@@ -286,7 +292,7 @@ def _withdrawal(client, settings, manifest, api_app) -> None:
         json={"body": "The customer withdrew the refund request."},
     )
     assert posted.status_code == 200, posted.text
-    assert posted.json()["data"]["proposals"][0]["status"] == "superseded"
+    assert _first(posted.json()["data"]["proposals"], "proposal")["status"] == "superseded"
     refused = client.post(
         f"/proposals/{proposal['id']}/execute",
         headers=_headers(client, settings, APPROVER),
@@ -300,7 +306,7 @@ def _withdrawal(client, settings, manifest, api_app) -> None:
 def _stale_payment(client, settings, manifest, api_app) -> None:
     del api_app
     detail = _investigate(client, settings, _case(manifest, "duplicate-approve")["ticket_id"])
-    proposal = detail["proposals"][0]
+    proposal = _first(detail["proposals"], "proposal")
     assert (
         client.post(
             f"/proposals/{proposal['id']}/approve",
@@ -334,7 +340,7 @@ def _stale_payment(client, settings, manifest, api_app) -> None:
 def _one_refund(client, settings, manifest, api_app) -> None:
     del api_app
     detail = _investigate(client, settings, _case(manifest, "duplicate-approve")["ticket_id"])
-    proposal = detail["proposals"][0]
+    proposal = _first(detail["proposals"], "proposal")
     headers = _headers(client, settings, APPROVER)
     body = {"revision": proposal["revision"], "payload_hash": proposal["payload_hash"]}
     approved = client.post(f"/proposals/{proposal['id']}/approve", headers=headers, json=body)
@@ -351,7 +357,7 @@ def _lost_response(client, settings, manifest, api_app) -> None:
     del api_app
     settings.simulator_allow_faults = True
     detail = _investigate(client, settings, _case(manifest, "duplicate-approve")["ticket_id"])
-    proposal = detail["proposals"][0]
+    proposal = _first(detail["proposals"], "proposal")
     headers = _headers(client, settings, APPROVER)
     body = {"revision": proposal["revision"], "payload_hash": proposal["payload_hash"]}
     approved = client.post(f"/proposals/{proposal['id']}/approve", headers=headers, json=body)
@@ -367,7 +373,8 @@ def _lost_response(client, settings, manifest, api_app) -> None:
         headers=headers,
     )
     assert refreshed.status_code == 200, refreshed.text
-    assert refreshed.json()["data"]["actions"][0]["result"]["recovered_from_unknown"] is True
+    action = _first(refreshed.json()["data"]["actions"], "action")
+    assert action["result"]["recovered_from_unknown"] is True
     repeated = client.post(f"/proposals/{proposal['id']}/execute", headers=fault, json=body)
     assert repeated.status_code == 200
     assert _refund_count(settings, proposal["target_payment_id"]) == 1

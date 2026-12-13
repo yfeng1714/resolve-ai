@@ -1,4 +1,4 @@
-.PHONY: env check-setup db-up db-down migrate seed api simulator worker web test check
+.PHONY: env check-setup db-up db-down migrate seed api simulator worker web test check m4-s1-rehearse
 
 export PYTHONPATH := $(CURDIR)/src
 UV := UV_CACHE_DIR=$(CURDIR)/.uv-cache uv
@@ -45,3 +45,7 @@ test:
 	$(UV) run pytest -n $(PYTEST_WORKERS) --dist load
 
 check: check-setup test
+
+# M4 S1 on the local stand-in: the live path at $0, no network (docs/evaluation/m4/S1.md).
+m4-s1-rehearse:
+	$(UV) run python -m resolveai.evaluation.m4.s1 rehearse

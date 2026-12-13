@@ -18,10 +18,11 @@ from uuid import uuid4
 
 
 @contextmanager
-def case_execution(app: Any, case_id: str) -> Iterator[str]:
+def case_execution(app: Any, case_id: str, execution: str | None = None) -> Iterator[str]:
+    """``execution`` names the scope when the caller recorded it before dispatch."""
     if getattr(app.state, "case_execution", None) is not None:
         raise RuntimeError("A case execution is already open on this app")
-    execution = f"{case_id}:{uuid4().hex}"
+    execution = execution or f"{case_id}:{uuid4().hex}"
     app.state.case_execution = execution
     try:
         yield execution
