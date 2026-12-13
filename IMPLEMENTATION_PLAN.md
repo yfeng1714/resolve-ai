@@ -31,8 +31,8 @@ the seal tooling, was signed off locally on 2026-12-11, and M4.3b sealed the 120
 dataset the same day (H_test committed before any calibration). M4.4a, the S1 runner
 rehearsed at $0 on a local stand-in, was signed off locally on 2026-12-12. M4.4b, the paid
 S1 run under an owner-approved $1 cap, is the current owner-delegated slice: its first run
-stopped for review on 2026-12-12, the owner approved the fixes the same day, and the rerun
-is next. These statuses are recorded in section 9.6.
+stopped for review on 2026-12-12; after the owner-approved fixes, the rerun the same day
+reported `go`, which awaits the owner's review. These statuses are recorded in section 9.6.
 Fake-provider checks remain the development and CI default.
 
 ## 1. Repository audit and constraints
@@ -1163,7 +1163,16 @@ H_prereg), then run the frozen campaign.
      full S0 8 passed; 23 of 23 targeted mutants caught; the 40-slot stand-in
      rehearsal with echoed reasoning passes all six checks with no input-limit
      refusal; demo database unchanged.
-   - The rerun goes in a new stage folder; the stopped run is kept as evidence.
+   - Rerun (2026-12-12, new stage folder `eval/results/m4-s1/live-2/`, local): `go`.
+     All 40 slots completed and all six checks pass: 264 saved requests pinned at 30
+     minutes, 249 responses with a verified 30-minute write and 15 with no write; all
+     264 attempts settled from complete usage fields; no canary hits, no refusals, no
+     stops. $0.018002 settled, no unknown usage; p95 1,072 micros, so the later caps
+     stay at the $0.006 floor (S2 $1.0125, S3 $0.75, S4 $2.925). 23 of 24 smoke checks
+     passed; `inv-06` added a note that a refund was already open instead of handing
+     off, an ordinary check failure. 11 of 16 development cases succeeded. These
+     counts are a pilot record, not a measured result. The stopped first run is kept
+     as evidence.
 5. **M4.5 calibration and performance (S2, S3).**
    - Tune the B2 prompt, B1 branches, and B0 prompt on development cases only, logging
      the case behind each change. One B2 pass over the 40 cases, then reruns of failed
