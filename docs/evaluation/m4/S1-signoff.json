@@ -1,0 +1,15 @@
+{
+  "stage": "S1",
+  "decision": "go",
+  "reviewed_by": "owner",
+  "reviewed_on": "2026-12-22",
+  "reserve_cache_ttl": "30m",
+  "s1_p95_micros": 1072,
+  "package_sha256": {
+    "manifest.json": "e69b8a08acde3ae270dc95948e810b93f0ab10d7513479fd4890d938d9dbc74f",
+    "results.jsonl": "371fcb431d105c7b93a5e92b72eb59fd6c58706deed86107aa505cf1e70cf6a8",
+    "ledger-summary.json": "15ca9218330e3d2ba5aefc26a424c9fd7cdd68cb7a3100236d9820e9f394ab37",
+    "go-no-go.json": "6d83b4428692e21361a6e6baafdf3217ca289d04749779b8add6a77dabfe7ea3"
+  },
+  "note": "Reviewed the live S1 rerun of 2026-12-12 (commit 235de3f): six of six checks pass, 264 of 264 requests pinned at 30 minutes, 249 verified 30-minute writes, no 12-hour write, $0.018002 settled, no unknown usage. Pilot outcomes, not a measured result: 23 of 24 smoke checks and 11 of 16 development cases passed, with no critical violations."
+}
