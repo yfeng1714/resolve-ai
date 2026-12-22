@@ -118,8 +118,17 @@ def create_api_app(
     live_api_key: str = "",
     ledger_path: Path | None = None,
     live_transport: Callable[[Any], Any] | None = None,
+    reserve_cache_ttl: str = S1_RESERVE_CACHE_TTL,
 ) -> FastAPI:
-    """``live_transport`` builds a sender for each live provider; None is the network."""
+    """``live_transport`` builds a sender for each live provider; None is the network.
+
+    ``reserve_cache_ttl`` is the cache-write rate live attempts reserve at: the 12-hour
+    rate unless a stage passed the 30-minute reservation gate (``evaluation/m4/gate.py``).
+    """
+    from resolveai.agent.pricing import CACHE_WRITE_RATES
+
+    if reserve_cache_ttl not in CACHE_WRITE_RATES:
+        raise ValueError(f"reserve_cache_ttl must be one of {sorted(CACHE_WRITE_RATES)}")
     settings = settings or load_settings()
     app = FastAPI(title="ResolveAI")
     app.state.settings = settings
@@ -131,6 +140,7 @@ def create_api_app(
     app.state.provider_factory = FakeProvider
     app.state.case_execution = None
     app.state.spend_ledger = None
+    app.state.reserve_cache_ttl = reserve_cache_ttl
     # An evaluation harness binds (guard, captured) for the case it runs. A live
     # provider built under ``eval_harness`` scans and records every request with that
     # binding; without one it refuses before dispatch (ADR 0013 section 3).
@@ -158,7 +168,7 @@ def create_api_app(
             provider = OpenAILunaProvider(
                 ledger=ledger,
                 api_key=live_api_key,
-                reserve_cache_ttl=S1_RESERVE_CACHE_TTL,
+                reserve_cache_ttl=reserve_cache_ttl,
                 planning=settings.agent_planning,
                 system=settings.eval_system,
             )

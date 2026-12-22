@@ -1,0 +1,4 @@
+{
+  "about": "The M4.5 calibration change log (ADR 0013 section 3). One entry per prompt, B1-branch or configuration change made in S2, in order: c-01 authorizes rerun round 2, c-02 round 3. Format and checks: src/resolveai/evaluation/m4/calibration.py and docs/evaluation/m4/S2.md.",
+  "entries": []
+}

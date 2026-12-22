@@ -3,6 +3,7 @@ from __future__ import annotations
 import threading
 import time
 from collections.abc import Iterator
+from decimal import Decimal
 from pathlib import Path
 
 import httpx
@@ -11,9 +12,13 @@ import uvicorn
 from starlette.testclient import TestClient
 
 from resolveai.api.app import create_api_app
+from resolveai.evaluation.m4 import stage
+from resolveai.evaluation.m4.dataset import CaseRecord, example_bundle_path, load_case_records
+from resolveai.evaluation.m4.labels import load_label_records
 from resolveai.evaluation.m4.oracle import oracle_engine
 from resolveai.evaluation.m4.scheduler import HarnessConfig, database_clock
 from resolveai.evaluation.m4.seeder import tenant_parties
+from resolveai.evaluation.m4.stand_in import STAND_IN_KEY, ResponsesStandIn
 from resolveai.evaluation.m4.workers import WorkerControl, worker_environment
 from resolveai.seed.demo import load_manifest, seed_demo
 from resolveai.simulator.app import create_simulator_app
@@ -178,5 +183,70 @@ def harness(replay_simulator, settings, client, api_app, restore_runtime, tmp_pa
     try:
         yield config
     finally:
+        workers.close()
+        oracle.dispose()
+
+
+# ---- M4 S2 and S3: a stage environment on the live path, answered by a stand-in ------
+# Used by the S2 and S3 modules. No network: the live adapter's sender is the stand-in.
+
+
+def _no_network(*_args, **_kwargs):
+    raise AssertionError("no network in a stand-in stage")
+
+
+@pytest.fixture(scope="module")
+def m4_example() -> tuple[dict[str, CaseRecord], dict[str, dict]]:
+    records = {r.case_id: r for r in load_case_records(example_bundle_path())}
+    labels = {label["case_id"]: label for label in load_label_records(example_bundle_path())}
+    return records, labels
+
+
+@pytest.fixture
+def stage_env(replay_simulator, settings, seeded, restore_runtime, tmp_path: Path, monkeypatch):
+    """Build a stage environment on the logging simulator with a chosen stand-in."""
+    del seeded, restore_runtime
+    monkeypatch.setattr("resolveai.agent.live_models.httpx.post", _no_network)
+    logged = replay_simulator
+    built: list = []
+
+    def make(stand_in: ResponsesStandIn, *, standing: bool = False, cap: str = "2"):
+        base = settings.model_copy(update={"simulator_base_url": logged.simulator_base_url})
+        app, app_settings = stage.build_app(
+            base,
+            cap_usd=Decimal(cap),
+            ledger_path=tmp_path / "stage" / "ledger.json",
+            api_key=STAND_IN_KEY,
+            transport=stand_in,
+            reserve_cache_ttl="30m",
+        )
+        fake_app = stage.build_fake_app(base)
+        for target in (app, fake_app):
+            target.state.tool_client_factory = lambda _settings: SimulatorClient(logged)
+        oracle = oracle_engine(logged)
+        workers = WorkerControl(
+            worker_environment(logged), workdir=tmp_path / "workers", clock=database_clock(oracle)
+        )
+        built.append((workers, oracle))
+        harness = HarnessConfig(
+            settings=logged,
+            client_factory=lambda: TestClient(app),
+            parties=tenant_parties(),
+            oracle=oracle,
+            workers=None if standing else workers,
+            live_allowed=True,
+            start_standing_worker=not standing,
+        )
+        return stage.StageEnv(
+            harness,
+            app,
+            app.state.provider_factory,
+            app_settings,
+            standing=workers if standing else None,
+            fake_app=fake_app,
+        )
+
+    yield make
+    for workers, oracle in built:
         workers.close()
         oracle.dispose()

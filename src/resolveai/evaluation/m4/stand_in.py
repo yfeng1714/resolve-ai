@@ -19,19 +19,29 @@ Like the live provider with ``store`` off, each answer opens with a reasoning
 item carrying encrypted content of about the size S1 observed. The adapter
 sends it back on the next turn, so requests grow as they do live, several times
 faster in bytes than in reported tokens. ``reasoning=False`` leaves it out.
+
+A B0 provider (``system="b0"``) is answered with ``FakeB0Provider``'s decisions,
+so the S2 rehearsal runs B0 on its two tools. The request counter is shared by
+every sender and guarded by a lock, because S3 runs five executions at once.
+``delay_s`` makes every answer take that long outside the lock, so concurrent
+executions overlap inside their model calls; ``most_at_once`` records how many
+requests were in flight together.
 """
 
 from __future__ import annotations
 
 import json
+import threading
+import time
 from collections.abc import Callable
 from dataclasses import dataclass, field
 from typing import Any
 
 from resolveai.agent.live_models import RESPONSES_URL
-from resolveai.agent.provider import FakeProvider
+from resolveai.agent.provider import FakeB0Provider, FakeProvider
 
 CACHE_MODES = ("30m", "12h", "no_breakdown", "no_write", "omit")
+MAX_DELAY_S = 10.0
 OUTPUT_TOKENS = 48
 REASONING_TOKENS = 16
 # About the size of the encrypted reasoning the live provider returned in S1.
@@ -58,12 +68,18 @@ class ResponsesStandIn:
     cache: str = "30m"
     fail_every: int | None = None
     reasoning: bool = True
+    delay_s: float = 0.0
     requests: int = 0
+    most_at_once: int = 0
+    _at_once: int = field(default=0, repr=False, compare=False)
     payloads: list[dict[str, Any]] = field(default_factory=list)
+    _lock: threading.Lock = field(default_factory=threading.Lock, repr=False, compare=False)
 
     def __post_init__(self) -> None:
         if self.cache not in CACHE_MODES:
             raise ValueError(f"cache must be one of {CACHE_MODES}")
+        if not 0 <= self.delay_s <= MAX_DELAY_S:
+            raise ValueError(f"delay_s must be between 0 and {MAX_DELAY_S}")
 
     def __call__(self, provider: Any) -> Callable[..., _Response]:
         """A sender for one provider (one investigation)."""
@@ -82,20 +98,31 @@ class ResponsesStandIn:
                 raise AssertionError(f"the stand-in only answers {RESPONSES_URL}")
             if not str((headers or {}).get("Authorization", "")).startswith("Bearer "):
                 raise AssertionError("the request carries no credential header")
-            self.requests += 1
-            self.payloads.append(json)
-            if self.fail_every and self.requests % self.fail_every == 0:
+            with self._lock:
+                self.requests += 1
+                number = self.requests
+                self.payloads.append(json)
+                self._at_once += 1
+                self.most_at_once = max(self.most_at_once, self._at_once)
+            if self.delay_s:
+                time.sleep(self.delay_s)
+            with self._lock:
+                self._at_once -= 1
+            if self.fail_every and number % self.fail_every == 0:
                 return _Response(500, {"error": {"message": "stand-in provider error"}})
-            action = FakeProvider().next_action(seen["snapshot"])
+            decider = (
+                FakeB0Provider() if getattr(provider, "system", "") == "b0" else FakeProvider()
+            )
+            action = decider.next_action(seen["snapshot"])
             output: list[dict[str, Any]] = []
             if self.reasoning:
                 output.append(
                     {
                         "type": "reasoning",
-                        "id": f"rs_{self.requests}",
+                        "id": f"rs_{number}",
                         "summary": [],
                         "content": [],
-                        "encrypted_content": _encrypted(self.requests),
+                        "encrypted_content": _encrypted(number),
                     }
                 )
             if action.route == "tool":
@@ -103,7 +130,7 @@ class ResponsesStandIn:
                     {
                         "type": "function_call",
                         "name": action.tool_name,
-                        "call_id": f"call_{self.requests}",
+                        "call_id": f"call_{number}",
                         "arguments": _dumps(action.arguments),
                     }
                 )

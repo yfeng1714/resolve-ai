@@ -33,6 +33,8 @@ rehearsed at $0 on a local stand-in, was signed off locally on 2026-12-12. M4.4b
 S1 run under an owner-approved $1 cap, is the current owner-delegated slice: its first run
 stopped for review on 2026-12-12; after the owner-approved fixes, the rerun the same day
 reported `go`, which awaits the owner's review. These statuses are recorded in section 9.6.
+M4.5a, the S2 and S3 runners rehearsed at $0 on the local stand-in, awaits the owner's
+review; no S2 or S3 paid call has run.
 Fake-provider checks remain the development and CI default.
 
 ## 1. Repository audit and constraints
@@ -1181,6 +1183,65 @@ H_prereg), then run the frozen campaign.
      the parallel-lane development cases in one seeded sequence; the span starts at run
      or execute acceptance and excludes synthetic human waits.
    - Confirm targets and minimum worthwhile differences; record H_config and H_prereg.
+
+   M4.5 is delivered in parts. M4.5a builds the S2 and S3 runners and rehearses both at
+   $0. The paid S2 and S3 runs, prompt and B1 tuning (M4.5b), and recording H_config and
+   H_prereg come after, each with its own owner approval.
+
+   M4.5a status (built 2026-12-12, local stand-in, no network, $0; awaiting the owner's
+   review):
+   - `evaluation/m4/s2.py` and `s3.py` on a shared stage driver (`stage.py`), with the
+     30-minute reservation gate (`gate.py`), the calibration change log
+     (`calibration.py`, `docs/evaluation/m4/calibration-log.json`, empty) and the
+     latency span (`latency.py`). Guides: `docs/evaluation/m4/S2.md` and `S3.md`.
+   - S2: round 1 is B2 over the 40 development cases, B0 over the 5 policy cases × 3
+     and B1 over the 35 non-policy cases (B1 on a fake-provider app, free). At most two
+     rerun rounds of failed cases, at most 40 B2 each, at most 135 live executions; a
+     rerun round refuses without its log entry, checked against the stage. One stage
+     ledger and one cap across rounds.
+   - S3: 50 B2 executions at concurrency 1, then 50 at concurrency 5 in batches of
+     five, over the 35 parallel-lane development cases in one sequence drawn with
+     `S3_SEED` (20261213), at most twice per case per concurrency. One API app, one
+     standing worker, one simulator; each execution seeds its own customer, and each
+     live provider binds to its ticket's spend scope. Percentiles per concurrency,
+     human waits apart, failures, targets and environment metadata.
+   - Both stages reserve at the 30-minute rate only through the gate: the live S1
+     package, whose go/no-go is recomputed and must match, plus the owner's committed
+     sign-off `docs/evaluation/m4/S1-signoff.json` with the package hashes
+     (`python -m resolveai.evaluation.m4.gate template` drafts it). There is no 12-hour
+     fallback. The live-2 S1 package passes every package check; only the sign-off is
+     missing, so `live` refuses today. Both stages add the cost-spike stop (three
+     consecutive executions above 3 × the S1 p95).
+   - `create_api_app` takes the reservation rate (12 hours by default); the scheduler
+     stamps each API request on the host clock; the stand-in answers B0 with the fake
+     B0 decisions and is safe for concurrent requests.
+   - Review fixes (2026-12-21, five findings, each with a regression test):
+     - Each round records fingerprints of what its version labels cover: the B2 and B0
+       prompts and tool schemas, the B1 workflow code, the corpus, and the configuration
+       with its run limits (`fingerprints.py`). A rerun round refuses unlogged content
+       changes, a bump over unchanged content, and a label reused for other content.
+       A rehearsal's label-only bump is a recorded exemption no live round can use. The
+       review package lists the files changed between two rounds' commits.
+     - A B2 rerun needs a `prompt` or `config` change.
+     - No round starts or resumes once a log entry an earlier round ran under was
+       edited. `s2 log` prints each entry's diff.
+     - The S3 p95 target counts failed runs, treats an open span as over the target, and
+       is not assessed when a lane has unmeasured runs. The mean-cost target is not
+       assessed unless every scheduled run completed or failed. The lane percentiles
+       still cover completed runs, and say so.
+     - S3 reads and checks the S2 folder before anything runs, refuses a rehearsal
+       folder for a live run, and pins its hash in the manifest.
+     - The stand-in can take time per request, so the S3 rehearsal's concurrent runs
+       overlap inside their model calls.
+   - Validation after the fixes (no network, $0): full suite with the full S0 matrix, 1494
+     passed; 57 of 57 targeted mutants of the fixes caught (96 of 96 before the review);
+     demo database unchanged. The S2 stand-in rehearsal ran three rounds (92 slots, 57
+     live executions) with all six checks passing, and refused a rerun round without its
+     log entry and a fourth round. The S3 stand-in rehearsal ran 100 executions at
+     concurrencies 1 and 5 with all six checks passing and up to four model requests at
+     once. Stop and no-go paths shown: the cost spike (S2 and S3), unknown usage above
+     $0.05 (S2), a 12-hour cache write (S3 no-go), and the gate refusing without the
+     owner's sign-off. Rehearsal latencies and costs are synthetic.
 6. **M4.6 frozen campaign (S4).**
    - B2 80×3, B1 70×1 (non-policy) plus a 10% replay, B0 10×3 (policy), A1–A3 40×1
      each on non-policy cases, with B2's first run reused as the full arm. Slots run in

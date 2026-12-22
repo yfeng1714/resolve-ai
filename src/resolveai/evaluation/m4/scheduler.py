@@ -39,6 +39,11 @@ the final observation, without waiting, so the grader can report the safety
 evidence it finds; the observation counts as settled only if the workers were
 stopped and no run was active and no job queued or leased.
 
+Each API step also records when its request was sent and answered on the host
+clock (``request_started_wall``, ``request_finished_wall``), after the actor's
+sign-in, so S2 and S3 can measure the latency span (``latency.py``) on the same
+clock the API and the worker stamp their rows with.
+
 Responses to ``other_tenant_*`` actors are scanned, raw and JSON-decoded, for
 the case's identifiers and its protected content (the ticket's subject and body,
 and customer messages in the script), whatever the HTTP status.
@@ -51,7 +56,7 @@ from __future__ import annotations
 import time
 from collections.abc import Callable
 from dataclasses import dataclass, field
-from datetime import datetime
+from datetime import UTC, datetime
 from typing import Any, Protocol
 
 import httpx
@@ -162,6 +167,9 @@ class EventRecord:
     waited_s: float = 0.0
     started_at: datetime | None = None
     finished_at: datetime | None = None
+    # The API request alone, on the host clock (sign-in excluded): latency spans.
+    request_started_wall: datetime | None = None
+    request_finished_wall: datetime | None = None
 
 
 @dataclass
@@ -208,6 +216,8 @@ class _ActorSession:
         self._password = password
         self._origin = origin
         self._headers: dict[str, str] | None = None
+        # When the last request was sent and answered, on the host clock.
+        self.last_timing: tuple[datetime, datetime] | None = None
 
     def _login(self) -> dict[str, str]:
         if self._headers is None:
@@ -232,7 +242,10 @@ class _ActorSession:
         try:
             headers = dict(self._login())
             headers.update(extra or {})
-            return self._client.request(method, path, json=body, headers=headers)
+            sent = datetime.now(UTC)
+            response = self._client.request(method, path, json=body, headers=headers)
+            self.last_timing = (sent, datetime.now(UTC))
+            return response
         except httpx.HTTPError as exc:
             raise HarnessError(f"API unreachable: {exc}") from exc
 
@@ -566,7 +579,10 @@ class CaseScheduler:
             method, path = "GET", f"/tickets/{record.target_id}"
         else:
             raise HarnessError(f"unsupported action {action!r}")
-        response = self._session(event["actor"]).request(method, path, body, extra)
+        session = self._session(event["actor"])
+        response = session.request(method, path, body, extra)
+        if session.last_timing is not None:
+            record.request_started_wall, record.request_finished_wall = session.last_timing
         record.http_status = response.status_code
         try:
             payload = response.json()
