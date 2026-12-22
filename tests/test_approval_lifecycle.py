@@ -626,30 +626,12 @@ def test_new_worker_queries_an_admitted_command_after_the_grant_expires(
     import sys
     from pathlib import Path
 
-    from tests.test_recovery import _operation_attempts, _worker_env
+    from tests.test_recovery import _kill_worker_at_hold, _operation_attempts, _worker_env
 
     proposal, _job_id = _queue(client, manifest)
     approver = approver_headers(client)
     ticket_id = case_by_key(manifest, "duplicate-approve")["ticket_id"]
-    ready = tmp_path / "ready"
-    release = tmp_path / "release"
-    held = subprocess.Popen(
-        [sys.executable, "-m", "resolveai.worker"],
-        env=_worker_env(
-            settings,
-            RESOLVEAI_RECOVERY_HOLD="before_local_confirm",
-            RESOLVEAI_RECOVERY_READY=str(ready),
-            RESOLVEAI_RECOVERY_RELEASE=str(release),
-        ),
-        cwd=str(Path(__file__).resolve().parents[1]),
-    )
-    for _ in range(200):
-        if ready.exists() or held.poll() is not None:
-            break
-        time.sleep(0.05)
-    assert ready.exists()
-    os.kill(held.pid, signal.SIGKILL)
-    held.wait(timeout=5)
+    _kill_worker_at_hold(settings, tmp_path, "before_local_confirm")
     assert _refund_count(settings, proposal["target_payment_id"]) == 1
     detail = client.get(f"/tickets/{ticket_id}", headers=approver)
     _expire(settings, _grant_id(detail.json()["data"]))

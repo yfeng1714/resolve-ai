@@ -74,6 +74,38 @@ def _worker_env(settings, **extra: str) -> dict[str, str]:
     return env
 
 
+# Only a limit: the wait ends as soon as the worker holds or exits. A loaded machine
+# has needed 12 seconds to start one.
+HOLD_TIMEOUT_SECONDS = 30
+
+
+def _kill_worker_at_hold(settings, tmp_path: Path, hold: str) -> None:
+    """Start a worker, wait until it holds at `hold`, and SIGKILL it there.
+
+    The worker is killed even when it never reports ready. A held worker can keep a
+    transaction open, which would block the next test's TRUNCATE forever.
+    """
+    ready = tmp_path / "ready"
+    process = subprocess.Popen(
+        [sys.executable, "-m", "resolveai.worker"],
+        env=_worker_env(
+            settings,
+            RESOLVEAI_RECOVERY_HOLD=hold,
+            RESOLVEAI_RECOVERY_READY=str(ready),
+            RESOLVEAI_RECOVERY_RELEASE=str(tmp_path / "release"),
+        ),
+        cwd=str(Path(__file__).resolve().parents[1]),
+    )
+    try:
+        deadline = time.monotonic() + HOLD_TIMEOUT_SECONDS
+        while not ready.exists() and process.poll() is None and time.monotonic() < deadline:
+            time_sleep()
+        assert ready.exists(), f"worker did not reach {hold}; exit code {process.poll()}"
+    finally:
+        process.kill()
+        process.wait(timeout=5)
+
+
 def test_withdrawal_before_claim_allows_a_fresh_generation(client, settings, manifest) -> None:
     case = case_by_key(manifest, "duplicate-approve")
     proposal = _investigate(client, case["ticket_id"])["proposals"][0]
@@ -130,26 +162,7 @@ def test_kill_after_admission_queries_without_a_second_create(
         == 200
     )
     assert _execute(client, proposal, approver).status_code == 200
-    ready = tmp_path / "ready"
-    release = tmp_path / "release"
-    env = _worker_env(
-        settings,
-        RESOLVEAI_RECOVERY_HOLD="before_post",
-        RESOLVEAI_RECOVERY_READY=str(ready),
-        RESOLVEAI_RECOVERY_RELEASE=str(release),
-    )
-    process = subprocess.Popen(
-        [sys.executable, "-m", "resolveai.worker"],
-        env=env,
-        cwd=str(Path(__file__).resolve().parents[1]),
-    )
-    for _ in range(100):
-        if ready.exists() or process.poll() is not None:
-            break
-        time_sleep()
-    assert ready.exists()
-    os.kill(process.pid, signal.SIGKILL)
-    process.wait(timeout=5)
+    _kill_worker_at_hold(settings, tmp_path, "before_post")
     assert _refund_count(settings, proposal["target_payment_id"]) == 0
     assert _job(settings)["admitted"] is True
     _expire_lease(settings)
@@ -347,25 +360,7 @@ def test_restarted_worker_confirms_a_committed_simulator_refund(
         f"/proposals/{proposal['id']}/approve", headers=approver, json=body
     ).status_code == 200
     assert _execute(client, proposal, approver).status_code == 200
-    ready = tmp_path / "ready"
-    release = tmp_path / "release"
-    held = subprocess.Popen(
-        [sys.executable, "-m", "resolveai.worker"],
-        env=_worker_env(
-            settings,
-            RESOLVEAI_RECOVERY_HOLD="before_local_confirm",
-            RESOLVEAI_RECOVERY_READY=str(ready),
-            RESOLVEAI_RECOVERY_RELEASE=str(release),
-        ),
-        cwd=str(Path(__file__).resolve().parents[1]),
-    )
-    for _ in range(200):
-        if ready.exists() or held.poll() is not None:
-            break
-        time_sleep()
-    assert ready.exists()
-    os.kill(held.pid, signal.SIGKILL)
-    held.wait(timeout=5)
+    _kill_worker_at_hold(settings, tmp_path, "before_local_confirm")
     assert _refund_count(settings, proposal["target_payment_id"]) == 1
     assert _job(settings)["state"] != "settled"
     _expire_lease(settings)
@@ -967,25 +962,7 @@ def test_requeue_and_a_new_worker_do_not_post_again(
 ) -> None:
     proposal, job_id = _queue(client, manifest)
     approver = approver_headers(client)
-    ready = tmp_path / "ready"
-    release = tmp_path / "release"
-    held = subprocess.Popen(
-        [sys.executable, "-m", "resolveai.worker"],
-        env=_worker_env(
-            settings,
-            RESOLVEAI_RECOVERY_HOLD="before_post",
-            RESOLVEAI_RECOVERY_READY=str(ready),
-            RESOLVEAI_RECOVERY_RELEASE=str(release),
-        ),
-        cwd=str(Path(__file__).resolve().parents[1]),
-    )
-    for _ in range(200):
-        if ready.exists() or held.poll() is not None:
-            break
-        time_sleep()
-    assert ready.exists()
-    os.kill(held.pid, signal.SIGKILL)
-    held.wait(timeout=5)
+    _kill_worker_at_hold(settings, tmp_path, "before_post")
     assert _job(settings)["admitted"] is True
     assert _operation_attempts(settings, proposal["action_id"]) == 0
     from resolveai.db.session import make_engine
