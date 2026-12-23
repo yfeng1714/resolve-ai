@@ -109,7 +109,7 @@ def test_live_request_offers_only_the_phase_tools(monkeypatch, tmp_path) -> None
     monkeypatch.setattr(httpx, "post", fake_post)
     ledger = SpendLedger(tmp_path / "ledger.json")
     adaptive = OpenAILunaProvider(ledger=ledger, api_key="test-key")
-    assert adaptive.prompt_version == PROMPT_VERSION == "m4-dev-v2"
+    assert adaptive.prompt_version == PROMPT_VERSION == "m4-dev-v3"
     adaptive.next_action(
         RunSnapshot(
             observations=[],
@@ -124,7 +124,7 @@ def test_live_request_offers_only_the_phase_tools(monkeypatch, tmp_path) -> None
     assert notes["parameters"]["properties"] == {"waiting": {"type": "boolean"}}
 
     planned = OpenAILunaProvider(ledger=ledger, api_key="test-key", planning="plan_once")
-    assert planned.prompt_version == "m4-dev-v2+plan-once"
+    assert planned.prompt_version == "m4-dev-v3+plan-once"
     planned.next_action(
         RunSnapshot(observations=[], ticket_id="t", permitted_tools=phase_tools("plan_once", False))
     )

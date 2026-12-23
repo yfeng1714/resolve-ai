@@ -30,11 +30,12 @@ off locally on 2026-12-07, M4.2b and M4.2c on 2026-12-08 and M4.2d on 2026-12-09
 the seal tooling, was signed off locally on 2026-12-11, and M4.3b sealed the 120-case
 dataset the same day (H_test committed before any calibration). M4.4a, the S1 runner
 rehearsed at $0 on a local stand-in, was signed off locally on 2026-12-12. M4.4b, the paid
-S1 run under an owner-approved $1 cap, is the current owner-delegated slice: its first run
-stopped for review on 2026-12-12; after the owner-approved fixes, the rerun the same day
-reported `go`, which awaits the owner's review. These statuses are recorded in section 9.6.
-M4.5a, the S2 and S3 runners rehearsed at $0 on the local stand-in, awaits the owner's
-review; no S2 or S3 paid call has run.
+S1 run under an owner-approved $1 cap, stopped for review on its first run on 2026-12-12;
+after the owner-approved fixes, the rerun the same day reported `go`, which the owner signed
+off on 2026-12-22. These statuses are recorded in section 9.6.
+M4.5a, the S2 and S3 runners, is built and committed. S2 rounds 1 and 2 ran live on 2026-12-22.
+The owner approved calibration change c-02 and the confirmation pass that ends S2 on
+2026-12-23 (section 9.6); no S3 paid call has run.
 Fake-provider checks remain the development and CI default.
 
 ## 1. Repository audit and constraints
@@ -1188,8 +1189,8 @@ H_prereg), then run the frozen campaign.
    $0. The paid S2 and S3 runs, prompt and B1 tuning (M4.5b), and recording H_config and
    H_prereg come after, each with its own owner approval.
 
-   M4.5a status (built 2026-12-12, local stand-in, no network, $0; awaiting the owner's
-   review):
+   M4.5a status (built 2026-12-12, local stand-in, no network, $0; reviewed and committed
+   on 2026-12-22):
    - `evaluation/m4/s2.py` and `s3.py` on a shared stage driver (`stage.py`), with the
      30-minute reservation gate (`gate.py`), the calibration change log
      (`calibration.py`, `docs/evaluation/m4/calibration-log.json`, empty) and the
@@ -1242,6 +1243,22 @@ H_prereg), then run the frozen campaign.
      once. Stop and no-go paths shown: the cost spike (S2 and S3), unknown usage above
      $0.05 (S2), a 12-hour cache write (S3 no-go), and the gate refusing without the
      owner's sign-off. Rehearsal latencies and costs are synthetic.
+   M4.5b status (S2, live runs under an owner-approved $1.0125 cap for the stage; a
+   calibration record on development cases, not a measured result):
+   - Round 1 (2026-12-22): a first folder stopped after five rejected requests (a bad API
+     key). In the second folder B2 passed 27 of 40, B0 0 of 15 and B1 34 of 35.
+   - Change c-01 and round 2 (2026-12-22): the 13 failed B2 cases and one B1 case reran.
+     Eight B2 cases passed, five policy answers await the owner's rating, and the B1 case
+     passed. S2 has used 73 live executions and $0.04204, of which $0.009929 is held as
+     unknown.
+   - Approved by the owner on 2026-12-23: change c-02 (a separate search for each policy
+     sub-question, prompt `m4-dev-v3`) and the confirmation pass (`confirm.py`; ADR 0013
+     revision 8). The pass runs all 40 B2 cases, B0 5 × 3
+     and the free B1 cases once more on the final prompt, in place of the last rerun round,
+     and ends calibration. S2's limits stay at 135 live executions and $1.0125.
+   - Policy answers are kept in the results rows and the review package. S3 takes the
+     serial-lane latency from the confirmation pass alone and refuses another prompt, B1 or
+     configuration.
 6. **M4.6 frozen campaign (S4).**
    - B2 80×3, B1 70×1 (non-policy) plus a 10% replay, B0 10×3 (policy), A1–A3 40×1
      each on non-policy cases, with B2's first run reused as the full arm. Slots run in

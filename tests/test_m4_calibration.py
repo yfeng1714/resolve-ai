@@ -55,7 +55,9 @@ def test_the_committed_log_is_well_formed_and_describes_the_running_code() -> No
     records, _labels = s1.development_dataset()
     label = {"b2": "m4-dev-v1", "b1": "b1-m2-v1"}  # what S2 round 1 ran
     for entry in entries:
-        named = {*entry["motivated_by"], *(c for cases in entry["rerun"].values() for c in cases)}
+        named = set(entry["motivated_by"])
+        if not calibration.is_confirmation(entry):
+            named.update(case for cases in entry["rerun"].values() for case in cases)
         assert named <= set(records)
         for key, bump in entry["versions"].items():
             assert bump["from"] == label[key]
@@ -97,6 +99,9 @@ def test_a_config_change_allows_a_b2_rerun(tmp_path) -> None:
         ({"versions": {"b2": {"from": "v1", "to": "v1"}}}, "does not change"),
         ({"versions": {"b2": {"from": "v1"}}}, "must be {'from'"),
         ({"rerun": {"B0": ["pol-07"]}}, "rerun must map"),
+        # Only the whole pass may say "all": part of it is not a confirmation pass.
+        ({"rerun": {"B2": "all"}}, "rerun must map"),
+        ({"rerun": {"B2": "all", "B0": "all"}}, "rerun must map"),
         ({"rerun": {"B2": []}}, "names no failed case"),
         ({"rerun": {"B2": ["ref-07", "ref-07"]}}, "repeats a case"),
         ({"rerun": {"B1": ["amb-07"]}}, "a B1 rerun needs a b1 change"),
@@ -122,6 +127,20 @@ def test_an_entry_with_unknown_or_missing_fields_is_refused(tmp_path) -> None:
         calibration.load_log(_log(tmp_path, missing))
     with pytest.raises(calibration.LogError, match="not an object"):
         calibration.load_log(_log(tmp_path, "c-01"))
+
+
+def test_the_confirmation_entry_is_the_last_one(tmp_path) -> None:
+    last = _entry(rerun=dict(calibration.CONFIRMATION))
+    entries = calibration.load_log(_log(tmp_path, last))
+    assert "rerun: every development case, once (the confirmation pass" in (
+        calibration.render(entries)
+    )
+    after = _entry(id="c-02", versions={"b2": {"from": "m4-dev-v2", "to": "m4-dev-v3"}})
+    with pytest.raises(calibration.LogError, match="c-01 is the confirmation pass; no change"):
+        calibration.load_log(_log(tmp_path, last, after))
+    # The rest of its fields are checked like any other entry's.
+    with pytest.raises(calibration.LogError, match="diff is empty"):
+        calibration.load_log(_log(tmp_path, {**last, "diff": ""}))
 
 
 def test_a_log_that_is_not_an_entry_list_is_refused(tmp_path) -> None:

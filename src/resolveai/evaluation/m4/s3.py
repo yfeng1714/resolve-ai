@@ -13,9 +13,11 @@ waits or ends, plus each execute from acceptance through the queue to the
 verified outcome and the reply draft. Synthetic human waits are excluded and
 reported separately. Per lane and concurrency the package gives p50, p95, p99,
 the maximum and the failures, with environment metadata. Serial-lane cases are
-not part of this comparison; their latency comes from S2's runs when an S2 stage
-folder is given. That folder is read and checked before anything runs, and the
-manifest records it with its hash.
+not part of this comparison; their latency comes from S2's confirmation pass
+(``confirm.py``) alone, because S2's earlier rounds ran other prompts. That folder is
+read and checked before anything runs, and the manifest records it with its hash. S3
+measures what S2 ended on: it refuses another prompt, B1 or configuration version, and
+content that differs under the same version. A live S3 needs the pass's folder.
 
 Targets checked before the freeze: p95 automatic processing at most 60 s, and a
 mean cost of at most $0.20 per ticket, reported next to the budget stops and the
@@ -53,12 +55,12 @@ from resolveai.agent.baseline import BaselineWorkflow
 from resolveai.agent.live_models import PROMPT_VERSION, RESPONSES_URL
 from resolveai.agent.pricing import LUNA_CACHE_TTL
 from resolveai.clock import utcnow
-from resolveai.evaluation.m4 import gate, s1, stage
+from resolveai.evaluation.m4 import fingerprints, gate, s1, s2, stage
 from resolveai.evaluation.m4.dataset import CaseRecord
 from resolveai.evaluation.m4.latency import percentiles
 from resolveai.evaluation.m4.stage import StagePlan, StageSlot
 from resolveai.evaluation.m4.stand_in import STAND_IN_KEY, ResponsesStandIn
-from resolveai.settings import LiveModelBlocked, repo_root
+from resolveai.settings import LiveModelBlocked, Settings, load_settings, repo_root
 
 STAGE = "S3"
 S3_SEED = 20261213  # fixed before any S3 run
@@ -123,6 +125,7 @@ def stage_config(
     stand_in: Mapping[str, Any] | None = None,
     s2_stage: Mapping[str, Any] | None = None,
     checkout: Path | None = None,
+    settings: Settings | None = None,
 ) -> dict[str, Any]:
     if mode not in s1.MODES:
         raise s1.StageRefused(f"mode must be one of {s1.MODES}")
@@ -144,7 +147,7 @@ def stage_config(
         "topology": "one in-process API app, one standing worker, one simulator",
         "seed": S3_SEED,
         "h_test": s1.h_test_recorded(checkout),
-        "corpus_sha256": s1.tree_sha256(s1.CORPUS_ROOT),
+        **s2.round_content(settings or load_settings()),
         "commit": git.get("commit"),
         "tree_clean": bool(git.get("clean")),
         "stop_rules": stage.stop_rules(spike if isinstance(spike, int) else None),
@@ -307,13 +310,36 @@ def targets(rows: list[dict[str, Any]], scheduled: Mapping[int, int]) -> dict[st
     }
 
 
-def read_s2_stage(folder: Path | None, mode: str) -> dict[str, Any] | None:
-    """S2's serial-lane latency, read and checked before S3 runs anything.
+def version_problems(
+    pinned: Mapping[str, Any], versions: Mapping[str, str], content: Mapping[str, str]
+) -> list[str]:
+    """How the code S3 would run differs from what the confirmation pass ran."""
+    ran = pinned.get("versions") or {}
+    problems = [
+        f"{name} is {versions[key]!r}, S2 ended on {ran.get(key)!r}"
+        for key, name in (("b2", "the prompt version"), ("b1", "the B1 version"))
+        if ran.get(key) != versions[key]
+    ]
+    moved = fingerprints.changed(pinned.get("fingerprints") or {}, content)
+    if moved:
+        problems.append(f"{', '.join(moved)} changed since the confirmation pass")
+    return problems
 
-    The record goes into S3's manifest, so the package never reads the folder again and
-    a resume refuses if it changed. The hash covers S2's manifests, rows and packages.
+
+def read_s2_stage(
+    folder: Path | None, mode: str, settings: Settings | None = None
+) -> dict[str, Any] | None:
+    """S2's confirmation pass, read and checked before S3 runs anything.
+
+    It gives the serial-lane latency, and the versions and content S3 must share. The
+    record goes into S3's manifest, so the package never reads the folder again and a
+    resume refuses if it changed. The hash covers S2's manifests, rows and packages.
     """
     if folder is None:
+        if mode == "live":
+            raise s1.StageRefused(
+                "a live S3 needs --s2-stage, the confirmation pass whose prompt it measures"
+            )
         return None
     folder = folder.resolve()
 
@@ -337,6 +363,24 @@ def read_s2_stage(folder: Path | None, mode: str) -> dict[str, Any] | None:
         raise s1.StageRefused(f"{folder.name}: its review and manifest disagree on the mode")
     if mode == "live" and report["mode"] != "live":
         raise s1.StageRefused(f"a live S3 cannot take its serial lane from a {report['mode']} S2")
+    confirmation = pinned.get("confirmation")
+    if not isinstance(confirmation, dict):
+        raise s1.StageRefused(
+            f"{folder.name} is not S2's confirmation pass; its rounds may mix prompt versions"
+        )
+    if report.get("checks_pass") is not True:
+        raise s1.StageRefused(
+            f"{folder.name}: the confirmation pass is incomplete or its checks fail"
+        )
+    ran = load(f"round-{confirmation.get('round')}/manifest.json").get("config")
+    ran = ran if isinstance(ran, dict) else {}
+    problems = version_problems(
+        ran,
+        s2.running_versions("live", 1),
+        s2.round_content(settings or load_settings())["fingerprints"],
+    )
+    if problems:
+        raise s1.StageRefused("S3 runs only what S2 ended on: " + "; ".join(problems))
     latency = report.get("serial_lane_latency")
     names = ("p50_s", "p95_s", "p99_s", "max_s")
 
@@ -366,6 +410,8 @@ def read_s2_stage(folder: Path | None, mode: str) -> dict[str, Any] | None:
         "verdict": report.get("verdict"),
         "files": len(files),
         "sha256": hashlib.sha256("\n".join(lines).encode("utf-8")).hexdigest(),
+        "versions": ran["versions"],
+        "fingerprints": ran["fingerprints"],
         "serial_lane_latency": latency,
     }
 
@@ -373,10 +419,11 @@ def read_s2_stage(folder: Path | None, mode: str) -> dict[str, Any] | None:
 def serial_lane(s2_stage: Mapping[str, Any] | None) -> dict[str, Any]:
     """The package's serial lane, from the record in the manifest."""
     if s2_stage is None:
-        return {"from": "not provided: pass the S2 stage folder"}
+        return {"from": "not provided: pass the folder of S2's confirmation pass"}
     return {
         **s2_stage["serial_lane_latency"],
-        "from": f"S2 {s2_stage['mode']} stage {s2_stage['folder']}",
+        "from": f"S2 {s2_stage['mode']} confirmation pass {s2_stage['folder']}",
+        "versions": s2_stage["versions"],
         "s2_verdict": s2_stage["verdict"],
     }
 
@@ -468,6 +515,11 @@ def run_stage(
 ) -> dict[str, Any]:
     canaries = tuple(sorted(str(label["oracle_canary"]) for label in labels.values()))
     stage_plan = plan(results, config)
+    # The manifest read the local settings; the app that runs the stage must match them.
+    running = s2.round_content(env.app.state.settings)
+    differs = [name for name, value in running.items() if config.get(name) != value]
+    if differs:
+        raise s1.StageRefused(f"the running app differs from the manifest: {', '.join(differs)}")
 
     def prepare() -> None:
         stage.seed_baseline(env)
@@ -547,7 +599,7 @@ def main(argv: list[str] | None = None) -> int:
     live = commands.add_parser("live", help="the paid S3 run; needs the owner-approved cap")
     live.add_argument("--approved-cap-usd", required=True)
     live.add_argument("--s1-package", type=Path, required=True)
-    live.add_argument("--s2-stage", type=Path)
+    live.add_argument("--s2-stage", type=Path, help="S2's confirmation pass; required")
     live.add_argument("--out", type=Path, default=RESULTS_ROOT / "live")
     args = parser.parse_args(argv)
     try:

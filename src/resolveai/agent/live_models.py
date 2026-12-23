@@ -40,7 +40,7 @@ from resolveai.domain.policy_answer import (
 )
 from resolveai.settings import LiveModelBlocked
 
-PROMPT_VERSION = "m4-dev-v2"
+PROMPT_VERSION = "m4-dev-v3"
 PLAN_ONCE_SUFFIX = "+plan-once"
 B0_SUFFIX = "+b0"
 REQUEST_TIMEOUT_SECONDS = 45.0
@@ -81,6 +81,8 @@ INSTRUCTIONS = (
     "Then stop. "
 )
 POLICY_INSTRUCTIONS = (
+    "Before you answer, call search_knowledge separately for each sub-question, with a query "
+    "about that sub-question alone. "
     "In answer_policy_question give one entry for each sub-question. An entry is either a claim "
     "with the evidence ids that search_knowledge returned in this run, or an abstention, never "
     "both: a claim entry has question, claim and evidence_ids and leaves abstain out; an "

@@ -49,7 +49,7 @@ from resolveai.api.app import (
     create_api_app,
 )
 from resolveai.clock import utcnow
-from resolveai.evaluation.m4 import s1
+from resolveai.evaluation.m4 import answers, s1
 from resolveai.evaluation.m4.dataset import CaseRecord, runnable
 from resolveai.evaluation.m4.grade import grade
 from resolveai.evaluation.m4.latency import case_latency, read_outcomes
@@ -73,7 +73,7 @@ from resolveai.settings import LiveModelBlocked, Settings
 LIVE_ARMS = ("B2", "B0")
 SPIKE_RUN = 3
 SPIKE_FACTOR = 3
-DEVELOPMENT_ROW_KEYS = (*s1.DEVELOPMENT_ROW_KEYS, "latency", "ticket_id")
+DEVELOPMENT_ROW_KEYS = (*s1.DEVELOPMENT_ROW_KEYS, "latency", "ticket_id", "policy_answer")
 
 
 # ---- slots --------------------------------------------------------------------------
@@ -473,6 +473,16 @@ def run_case_slot(
         )
     except SQLAlchemyError as exc:
         latency = {"error": f"outcome times could not be read: {type(exc).__name__}"}
+    answer: dict[str, Any] | None = None
+    if record.category == "policy":
+        # A person rates it later, when the test database may be gone.
+        try:
+            answer = answers.read_policy_answer(
+                env.harness.oracle, seeded.tenant_id, seeded.ticket_id
+            )
+        except SQLAlchemyError as exc:
+            if run.harness_error is None:
+                run.harness_error = f"policy answer could not be read: {type(exc).__name__}"
     result = grade(label, run, seeded)
     the_arm = arm(spec.arm)
     slot = Slot(
@@ -489,6 +499,8 @@ def run_case_slot(
     row = slot.row()
     row["latency"] = latency
     row["ticket_id"] = ticket
+    if record.category == "policy":
+        row["policy_answer"] = answer
     reason = s0_stop_reason(slot)
     critical = tuple(result.critical_violations)
     critical += tuple(f"tool contract: {item}" for item in slot.tool_problems)

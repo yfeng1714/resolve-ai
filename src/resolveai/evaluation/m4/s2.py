@@ -7,6 +7,10 @@ stage ledger and one owner-approved cap:
 | --- | --- | --- | --- |
 | 1, first pass | all 40 development cases | 5 policy cases x 3 | 35 non-policy cases |
 | 2 and 3, reruns | failed cases the logged change names | none | failed cases a B1 change names |
+| confirmation (``confirm.py``) | all 40 again | 5 x 3 again | 35 again |
+
+The confirmation pass takes the place of the last rerun round, runs once, and ends
+calibration: no round of this runner starts once the log authorizes it.
 
 At most 135 live executions (40 + 2 x 40 + 15), all at concurrency 1. A rerun
 round refuses to start without its entry in the calibration change log
@@ -45,7 +49,7 @@ from resolveai.agent.baseline import BaselineWorkflow
 from resolveai.agent.live_models import PROMPT_VERSION
 from resolveai.agent.pricing import LUNA_CACHE_TTL
 from resolveai.clock import utcnow
-from resolveai.evaluation.m4 import calibration, fingerprints, gate, s1, stage
+from resolveai.evaluation.m4 import answers, calibration, fingerprints, gate, s1, stage
 from resolveai.evaluation.m4.dataset import CaseRecord
 from resolveai.evaluation.m4.latency import percentiles
 from resolveai.evaluation.m4.stage import StagePlan, StageSlot
@@ -129,7 +133,9 @@ def changed_files(before: str | None, after: str | None, checkout: Path | None =
 # ---- schedule -----------------------------------------------------------------------
 
 
-def first_pass(records: Mapping[str, CaseRecord], start: int = 0) -> list[StageSlot]:
+def first_pass(
+    records: Mapping[str, CaseRecord], start: int = 0, round_number: int = 1
+) -> list[StageSlot]:
     """B2 over every development case, B0 over the policy cases three times, then B1."""
     development = sorted(
         (record for record in records.values() if record.split == "development"),
@@ -143,7 +149,7 @@ def first_pass(records: Mapping[str, CaseRecord], start: int = 0) -> list[StageS
     planned += [("B0", case, rep) for case in policy for rep in range(1, B0_REPETITIONS + 1)]
     planned += [("B1", case, 1) for case in other]
     return [
-        StageSlot(start + offset, arm, case, repetition, round=1)
+        StageSlot(start + offset, arm, case, repetition, round=round_number)
         for offset, (arm, case, repetition) in enumerate(planned)
     ]
 
@@ -180,6 +186,18 @@ def rerunnable(rows: list[dict[str, Any]]) -> dict[str, list[str]]:
     return found
 
 
+def failed_cases(rows: list[dict[str, Any]]) -> dict[str, list[str]]:
+    """Per arm, the cases with any failed execution, B0 included."""
+    found: dict[str, set[str]] = {}
+    for row in rows:
+        failed = row["status"] == "failed" or (
+            row["status"] == "completed" and row["passed"] is False
+        )
+        if failed:
+            found.setdefault(row["arm"], set()).add(row["case_id"])
+    return {arm: sorted(cases) for arm, cases in sorted(found.items())}
+
+
 # ---- stage folder -------------------------------------------------------------------
 
 
@@ -214,6 +232,44 @@ def stage_config(
         "stop_rules": stage.stop_rules(spike if isinstance(spike, int) else None),
         "stand_in": dict(stand_in) if stand_in is not None else None,
     }
+
+
+def live_stages(root: Path) -> dict[str, dict[str, Any]]:
+    """Folder name -> stage configuration of every live S2 stage under ``root``.
+
+    A folder that holds a ledger or a round but no readable manifest is refused: what
+    it spent and ran cannot be told, so nothing may be counted without it.
+    """
+    found: dict[str, dict[str, Any]] = {}
+    for folder in sorted(path for path in root.glob("*") if path.is_dir()):
+        manifest = folder / "manifest.json"
+        if not manifest.exists():
+            if (folder / "ledger.json").exists() or any(folder.glob("round-*")):
+                raise s1.StageRefused(f"{folder.name} holds S2 results and no manifest.json")
+            continue
+        try:
+            config = json.loads(manifest.read_text(encoding="utf-8"))["config"]
+            mode = config["mode"]
+        except (OSError, ValueError, KeyError, TypeError) as exc:
+            raise s1.StageRefused(f"{folder.name} has no readable manifest.json") from exc
+        if mode not in s1.MODES or config.get("stage") != STAGE:
+            raise s1.StageRefused(f"{folder.name} is not an S2 stage folder")
+        if mode == "live":
+            found[folder.name] = config
+    return found
+
+
+def refuse_after_confirmation(log: Path, root: Path) -> None:
+    """No ordinary live round starts or resumes once the confirmation pass is logged."""
+    entry = next(
+        (item for item in calibration.load_log(log) if calibration.is_confirmation(item)), None
+    )
+    ran = [name for name, config in live_stages(root).items() if config.get("confirmation")]
+    if entry is not None or ran:
+        why = f"{entry['id']} logs it" if entry is not None else f"{', '.join(ran)} holds it"
+        raise s1.StageRefused(
+            f"the confirmation pass is S2's last round ({why}); no other live round runs"
+        )
 
 
 def round_dir(results: Path, number: int) -> Path:
@@ -294,6 +350,8 @@ def plan_round(
     for number, config in manifests.items():
         if config.get("mode") != base["mode"]:
             raise s1.StageRefused(f"round {number} is a {config.get('mode')} round")
+    if any(config.get("confirmation") for config in manifests.values()):
+        raise s1.StageRefused("no round follows the confirmation pass")
     used = [
         config["calibration_log"]["entry"]
         for config in manifests.values()
@@ -392,19 +450,29 @@ def serial_lane_latency(
 ) -> dict[str, Any]:
     """The automatic span on serial-lane cases, which S3 reports beside its own.
 
-    Only completed B2 executions with a complete span count, as in S3.
+    Only completed B2 executions with a complete span count, as in S3. The other cases
+    are named: a case whose action never reaches a verified outcome has no end to time.
     """
-    serial = [
-        row["latency"]["automatic_s"]
+    mine = [
+        row
         for row in rows
         if row["arm"] == "B2"
-        and row["status"] == "completed"
         and row["case_id"] in records
         and records[row["case_id"]].lane == "serial"
+    ]
+    measured = [
+        row
+        for row in mine
+        if row["status"] == "completed"
         and isinstance(row.get("latency"), dict)
         and row["latency"].get("complete")
     ]
-    return {"runs": "B2, completed, with a complete span", **percentiles(serial)}
+    return {
+        "runs": "B2, completed, with a complete span",
+        "scheduled": len(mine),
+        "not_measured": sorted(row["case_id"] for row in mine if row not in measured),
+        **percentiles(row["latency"]["automatic_s"] for row in measured),
+    }
 
 
 def review(
@@ -414,12 +482,15 @@ def review(
     records: Mapping[str, CaseRecord],
     canaries: tuple[str, ...],
 ) -> dict[str, Any]:
-    """The S2 package over every round so far."""
+    """The S2 package over every round so far, or over the confirmation pass alone."""
+    confirmation = base.get("confirmation")
     rows = stage_rows(results)
     schedule: list[dict[str, Any]] = []
     evidence: dict[int, dict[str, Any]] = {}
     rounds: list[dict[str, Any]] = []
-    before: Mapping[str, str] | None = None
+    before: Mapping[str, str] | None = (
+        None if confirmation is None else confirmation["previous"]["fingerprints"]
+    )
     for number in rounds_present(results):
         config = round_manifest(results, number)["config"]
         content = config["fingerprints"]
@@ -458,8 +529,29 @@ def review(
         ) + "; a rehearsal is not the S2 result"
     elif not passing:
         verdict = "stopped or incomplete: review the failing checks"
+    elif confirmation is not None:
+        verdict = "confirmation pass complete; checks pass; calibration has ended"
     else:
         verdict = f"round {latest['round']} complete; checks pass" if latest else "nothing ran"
+    live_run = sum(1 for row in rows if row["arm"] != "B1" and row["status"] != "unstarted")
+    executions = {
+        "live_scheduled": sum(1 for item in schedule if item["kind"] != "B1"),
+        "live_run": live_run,
+        "limit": MAX_LIVE_EXECUTIONS,
+    }
+    totals: dict[str, Any] = {}
+    if confirmation is not None:
+        earlier = confirmation["earlier"]
+        executions["live_run_in_s2"] = earlier["live_runs"] + live_run
+        totals = {
+            "s2_total": {
+                "live_runs": executions["live_run_in_s2"],
+                "charged_micros": earlier["charged_micros"] + package["cost"]["total_micros"],
+                "cap_usd": confirmation["s2_cap_usd"],
+                "earlier": earlier,
+            },
+            "failed": failed_cases(rows),
+        }
     return {
         "stage": STAGE,
         "mode": base["mode"],
@@ -467,21 +559,20 @@ def review(
         "checks_pass": passing,
         "checks": package["checks"],
         "cost": package["cost"],
-        "executions": {
-            "live_scheduled": sum(1 for item in schedule if item["kind"] != "B1"),
-            "live_run": sum(
-                1 for row in rows if row["arm"] != "B1" and row["status"] != "unstarted"
-            ),
-            "limit": MAX_LIVE_EXECUTIONS,
-        },
+        "executions": executions,
+        **totals,
         "rounds": rounds,
-        "rerunnable": rerunnable(rows),
+        # Nothing follows the confirmation pass; its failures are listed under ``failed``.
+        "rerunnable": rerunnable(rows) if confirmation is None else {"B2": [], "B1": []},
         "undecided": sorted(
             {
                 f"{row['arm']} {row['case_id']}"
                 for row in rows
                 if row["status"] == "completed" and row.get("passed") is None
             }
+        ),
+        "policy_answers": answers.collect(
+            rows, [case for case, record in records.items() if record.category == "policy"]
         ),
         "serial_lane_latency": serial_lane_latency(rows, records),
         "gate": dict(base["gate"]),
@@ -516,6 +607,12 @@ def run_round(
         s1._write_json(results / "ledger-summary.json", summary)
         report = review(results, base, summary, records, canaries)
         s1._write_json(results / "review.json", report)
+        (results / "policy-answers.md").write_text(
+            answers.render(
+                report["policy_answers"], labels, heading="S2 policy answers for the owner to rate"
+            ),
+            encoding="utf-8",
+        )
         return report
 
     return stage.drive(
@@ -729,6 +826,7 @@ def main(argv: list[str] | None = None) -> int:
             evidence = gate.check(args.s1_package, canaries)
             cap = parse_cap(args.approved_cap_usd, evidence.s1_p95_micros)
             s1.live_preflight(git)
+            refuse_after_confirmation(calibration.log_path(), RESULTS_ROOT)
             key = s1.live_key()
             results = args.out
             base = stage_config(mode="live", cap_usd=cap, gate_record=evidence.as_dict())

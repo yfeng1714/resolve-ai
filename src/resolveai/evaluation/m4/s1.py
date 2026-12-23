@@ -634,8 +634,12 @@ def stop_before(summary: Mapping[str, Any], rows: list[dict[str, Any]]) -> str |
         return "the stage cap is reached: a request settled above its reservation"
     if any(item.get("code") == "budget_ceiling" for item in summary.get("refusals") or []):
         return "the stage cap is reached by a reservation"
-    if int(summary.get("unknown_micros") or 0) > UNKNOWN_STOP_MICROS:
-        return f"unknown usage above ${Decimal(UNKNOWN_STOP_MICROS) / 1_000_000}"
+    # A ledger can carry a lower limit: S2's confirmation pass counts earlier folders.
+    limit = min(
+        UNKNOWN_STOP_MICROS, int(summary.get("unknown_limit_micros") or UNKNOWN_STOP_MICROS)
+    )
+    if int(summary.get("unknown_micros") or 0) > limit:
+        return f"unknown usage above ${Decimal(limit) / 1_000_000}"
     # Executions that reached the provider. The share is of a full window of 20, so
     # one early failure does not read as 100%: the stage stops at the fifth.
     executed = [row for row in rows if row["status"] in ("completed", "failed")]

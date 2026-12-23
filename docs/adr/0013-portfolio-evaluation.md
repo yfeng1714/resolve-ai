@@ -2,7 +2,9 @@
 
 Status: Accepted on 2026-11-25 at revision 6. Amended on 2026-12-02 by
 owner decision (revision 7, pending review): policy claims must quote the
-policy (section 2 item 3, section 7). Acceptance covers the
+policy (section 2 item 3, section 7). Revision 8, proposed on 2026-12-22 and
+in force only once the owner commits it: S2 ends with one confirmation pass
+(section 9). Acceptance covers the
 design. It does not authorize dataset freezing, a paid model call, or a
 change to accepted business, approval, tenant, or recovery behavior.
 Implementation proceeds by owner-delegated slices, starting with M4.1 on
@@ -1136,7 +1138,8 @@ concurrency and the two workloads match. At concurrency 5, five tickets are
 submitted together against one API, one worker, and one simulator, with disjoint
 generated customers and accounts. Serial-lane cases (faults, worker
 control, grant timer, retrieval mode) are excluded from that comparison.
-Their latency is reported separately from their S2 runs. Per lane and
+Their latency is reported separately from their S2 runs (under revision 8,
+from the confirmation pass alone). Per lane and
 concurrency, the report gives p50, p95, p99, maximum, and failures.
 
 Environment metadata: machine, OS, CPU, memory, Python, Node, PostgreSQL,
@@ -1213,6 +1216,30 @@ separate approval. After S1, each later cap is recomputed as executions ×
 max(observed p95, $0.006) × 1.25. If that exceeds the placeholder, the
 stage waits for the owner. Adjudication reruns are not in these totals.
 They need their own owner approval and budget.
+
+**S2's confirmation pass (proposed, revision 8).** The S2 row above reruns
+failed cases only and never reruns B0. After round 2 that leaves the final
+prompt untested on the 27 B2 cases that passed under the first one, and B0
+measured only on a prompt that made every one of its answers fail. S2
+therefore ends with one confirmation pass, an explicit exception to both
+rules, used once:
+
+- It runs all 40 development cases on B2 and the 5 policy cases three times
+  on B0, 55 live executions, on the single final prompt. B1 runs its 35
+  non-policy cases again at no cost.
+- It takes the place of the second rerun round and ends calibration. No
+  prompt, B1, or configuration change follows it, whatever it shows. A
+  failure is reported to the owner.
+- The limits stay as approved: at most 135 live executions and $1.0125 for
+  all of S2. Every earlier S2 folder counts, including executions that only
+  met a provider error and usage held as unknown. S2 had used 73 executions
+  and $0.04204 ($0.009929 of it unknown), so the pass can bring it to 128
+  executions and may spend at most $0.97046.
+- It writes to its own results folder. S3 takes the serial-lane latency
+  from that folder alone, and refuses to start on another prompt, B1, or
+  configuration version, or on other content under the same version.
+
+It is still calibration on development cases, not a measured result.
 
 **Harness limits.** At most 5 executions in flight. S3's concurrency-5 lane
 uses that maximum. Every other stage runs at concurrency 1 unless its

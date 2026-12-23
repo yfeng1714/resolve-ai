@@ -20,9 +20,10 @@ import pytest
 
 from resolveai.agent.live_models import RESPONSES_URL
 from resolveai.agent.provider import RunSnapshot
-from resolveai.evaluation.m4 import s1, s3, stage
+from resolveai.evaluation.m4 import fingerprints, s1, s2, s3, stage
 from resolveai.evaluation.m4.stage import StageSlot
 from resolveai.evaluation.m4.stand_in import ResponsesStandIn
+from resolveai.settings import load_settings
 
 GIT = {"commit": "0" * 40, "clean": True}
 GATE = {"reserve_cache_ttl": "30m", "basis": "test", "s1_p95_micros": 1_072}
@@ -266,28 +267,40 @@ def test_the_package_judges_targets_over_the_whole_schedule(monkeypatch) -> None
 def _s2_stage(folder: Path, mode: str = "live", **review) -> Path:
     latency = {"n": 2, "p50_s": 2.0, "p95_s": 3.0, "p99_s": 3.0, "max_s": 3.0, "runs": "B2"}
     report = {"stage": "S2", "mode": mode, "verdict": "v", "serial_lane_latency": latency}
-    s1._write_json(folder / "manifest.json", {"config": {"stage": "S2", "mode": mode}})
-    s1._write_json(folder / "review.json", {**report, **review})
-    (folder / "round-1").mkdir(exist_ok=True)
-    (folder / "round-1" / "results.jsonl").write_text("{}\n")
+    config = {"stage": "S2", "mode": mode, "confirmation": {"round": 3}}
+    s1._write_json(folder / "manifest.json", {"config": config})
+    s1._write_json(folder / "review.json", {**report, "checks_pass": True, **review})
+    ran = {
+        "versions": s2.running_versions("live", 3),
+        "fingerprints": s2.round_content(load_settings())["fingerprints"],
+    }
+    s1._write_json(folder / "round-3" / "manifest.json", {"config": ran})
+    (folder / "round-3" / "results.jsonl").write_text("{}\n")
     return folder
 
 
 def test_the_serial_lane_comes_from_a_checked_s2_stage(tmp_path) -> None:
-    assert s3.read_s2_stage(None, "live") is None
+    assert s3.read_s2_stage(None, "rehearsal") is None
+    with pytest.raises(s1.StageRefused, match="a live S3 needs --s2-stage"):
+        s3.read_s2_stage(None, "live")
     assert "not provided" in s3.serial_lane(None)["from"]
     folder = _s2_stage(tmp_path / "live-s2")
     record = s3.read_s2_stage(folder, "live")
-    assert record["folder"] == "live-s2" and record["files"] == 3
+    assert record["folder"] == "live-s2" and record["files"] == 4
     lane = s3.serial_lane(record)
-    assert lane["from"] == "S2 live stage live-s2" and lane["p95_s"] == 3.0 and lane["n"] == 2
+    assert lane["versions"] == record["versions"] == s2.running_versions("live", 3)
+    assert (
+        lane["from"] == "S2 live confirmation pass live-s2"
+        and lane["p95_s"] == 3.0
+        and lane["n"] == 2
+    )
     records, _labels = s1.development_dataset()
     config = _config(s3.schedule(records), s2_stage=record)
     assert config["s2_stage"] == record
     # Any evidence change is a different folder; a stray file is not.
     (folder / ".DS_Store").write_text("x")
     assert s3.read_s2_stage(folder, "live") == record
-    (folder / "round-1" / "results.jsonl").write_text("{}\n{}\n")
+    (folder / "round-3" / "results.jsonl").write_text("{}\n{}\n")
     changed = s3.read_s2_stage(folder, "live")
     assert changed["sha256"] != record["sha256"]
     s1.open_manifest(tmp_path / "s3", config)
@@ -295,6 +308,53 @@ def test_the_serial_lane_comes_from_a_checked_s2_stage(tmp_path) -> None:
         s1.open_manifest(tmp_path / "s3", _config(s3.schedule(records), s2_stage=changed))
     empty = {"n": 0, "p50_s": None, "p95_s": None, "p99_s": None, "max_s": None}
     assert s3.read_s2_stage(_s2_stage(folder, serial_lane_latency=empty), "live")
+
+
+def test_only_a_finished_confirmation_pass_gives_the_serial_lane(tmp_path) -> None:
+    folder = _s2_stage(tmp_path / "s2", checks_pass=False)
+    for mode in ("live", "rehearsal"):
+        with pytest.raises(s1.StageRefused, match="incomplete or its checks fail"):
+            s3.read_s2_stage(folder, mode)
+    # An ordinary S2 stage pools rounds that ran different prompts.
+    s1._write_json(folder / "manifest.json", {"config": {"stage": "S2", "mode": "live"}})
+    with pytest.raises(s1.StageRefused, match="is not S2's confirmation pass"):
+        s3.read_s2_stage(folder, "live")
+
+
+@pytest.mark.parametrize("part", fingerprints.PARTS)
+def test_s3_refuses_content_the_confirmation_pass_did_not_run(tmp_path, part) -> None:
+    folder = _s2_stage(tmp_path / "s2")
+    path = folder / "round-3" / "manifest.json"
+    ran = json.loads(path.read_text())["config"]
+    ran["fingerprints"][part] = "another"
+    s1._write_json(path, {"config": ran})
+    with pytest.raises(s1.StageRefused, match=f"{part} changed since the confirmation pass"):
+        s3.read_s2_stage(folder, "live")
+
+
+@pytest.mark.parametrize(("key", "name"), [("b2", "the prompt version"), ("b1", "the B1 version")])
+def test_s3_refuses_another_version(tmp_path, key, name) -> None:
+    folder = _s2_stage(tmp_path / "s2")
+    path = folder / "round-3" / "manifest.json"
+    ran = json.loads(path.read_text())["config"]
+    ran["versions"][key] = "older"
+    s1._write_json(path, {"config": ran})
+    with pytest.raises(s1.StageRefused, match=f"{name} is .*, S2 ended on 'older'"):
+        s3.read_s2_stage(folder, "live")
+    s1._write_json(path, {"config": None})
+    with pytest.raises(s1.StageRefused, match="S2 ended on None"):
+        s3.read_s2_stage(folder, "live")
+
+
+def test_the_running_app_must_match_the_s3_manifest(tmp_path) -> None:
+    settings = load_settings()
+    config = _config([], settings=settings)
+    assert config["fingerprints"] == s2.round_content(settings)["fingerprints"]
+    other = settings.model_copy(update={"run_max_model_calls": 5})
+    env = SimpleNamespace(app=SimpleNamespace(state=SimpleNamespace(settings=other)))
+    with pytest.raises(s1.StageRefused, match="differs from the manifest: configuration, finger"):
+        s3.run_stage(env, config=config, results=tmp_path / "s3", records={}, labels={})
+    assert not (tmp_path / "s3").exists()
 
 
 def test_a_rehearsal_s2_stage_is_never_a_live_serial_lane(tmp_path) -> None:

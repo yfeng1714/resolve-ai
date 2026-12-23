@@ -206,7 +206,7 @@ def test_the_fake_adapter_records_the_exact_live_request() -> None:
     assert adapter.captured[0]["permitted"] == PERMITTED_TOOLS
     assert adapter.captured[0]["decision"] == {"route": "tool", "tool": "get_customer_account"}
     assert adapter.billable is False and adapter.provider_name == "fake"
-    assert adapter.prompt_version == "fake-adapter+m4-dev-v2"
+    assert adapter.prompt_version == "fake-adapter+m4-dev-v3"
 
 
 def test_the_fake_adapter_continues_the_conversation_like_the_live_one() -> None:

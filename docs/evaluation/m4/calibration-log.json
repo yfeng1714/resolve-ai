@@ -1,5 +1,5 @@
 {
-  "about": "The M4.5 calibration change log (ADR 0013 section 3). One entry per prompt, B1-branch or configuration change made in S2, in order: c-01 authorizes rerun round 2, c-02 round 3. Format and checks: src/resolveai/evaluation/m4/calibration.py and docs/evaluation/m4/S2.md.",
+  "about": "The M4.5 calibration change log (ADR 0013 section 3). One entry per prompt, B1-branch or configuration change made in S2, in order: c-01 authorizes rerun round 2, c-02 the confirmation pass that ends calibration. Format and checks: src/resolveai/evaluation/m4/calibration.py and docs/evaluation/m4/S2.md.",
   "entries": [
     {
       "id": "c-01",
@@ -55,6 +55,29 @@
         "B1": [
           "sec-06"
         ]
+      }
+    },
+    {
+      "id": "c-02",
+      "date": "2026-12-22",
+      "kinds": [
+        "prompt"
+      ],
+      "motivated_by": [
+        "pol-11"
+      ],
+      "summary": "One change after round 2: the prompt now asks for a separate search for each sub-question of a policy question. A search returns three passages. In round 2, B2 answered pol-11 from one search that covered both of its questions. That search did not return the passage that answers the first question, so the first answer was an abstention where the label expects an answer. The four round 1 runs of pol-11 each made one combined search and did get the passage, so the miss depends on how the query is worded. The evidence is thin: one search in five. A $0 check of the search alone, on the customer's own wording of pol-11, agrees: one combined search misses the passage, and the two separate searches return it between them (the second one does). The sentence is in the instructions B2 and B0 share, so both change. A policy ticket with two questions costs about one more model call. This entry authorizes the confirmation pass, not a rerun of failed cases: every development case runs once more on this prompt, and calibration ends.",
+      "diff": "src/resolveai/agent/live_models.py (b2: B2 and B0 prompt)\n  POLICY_INSTRUCTIONS (shared by B2 and B0), at the start\n+   Before you answer, call search_knowledge separately for each sub-question, with a query about that sub-question alone.",
+      "versions": {
+        "b2": {
+          "from": "m4-dev-v2",
+          "to": "m4-dev-v3"
+        }
+      },
+      "rerun": {
+        "B2": "all",
+        "B0": "all",
+        "B1": "all"
       }
     }
   ]

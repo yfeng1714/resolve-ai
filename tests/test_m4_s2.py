@@ -1033,6 +1033,8 @@ def test_the_serial_lane_counts_completed_b2_runs_with_a_complete_span() -> None
     found = s2.serial_lane_latency(rows, records)
     assert found["runs"].startswith("B2")
     assert (found["n"], found["p50_s"], found["max_s"]) == (2, 4.0, 9.0)
+    # What the percentiles leave out is counted and named.
+    assert found["scheduled"] == 5 and found["not_measured"] == ["rec-05"] * 3
 
 
 def test_arm_outcomes_count_each_status() -> None:
@@ -1116,6 +1118,20 @@ def test_a_short_s2_round_runs_b2_b0_and_b1(stage_env, tmp_path, m4_example) -> 
     assert b1["tools_invoked"] and b1["ledger_attempts"] == 0 and b1["requests_captured"] == 0
     assert b1["run_error_code"] is None
     assert stand_in.requests == b2["ledger_attempts"] + b0["ledger_attempts"]
+    # The accepted policy answer is in the row and the package, not only in the database.
+    assert "policy_answer" not in b2 and "policy_answer" not in b1
+    kept = b0["policy_answer"]
+    assert kept["reply_status"] == "sent" and kept["reply"]
+    assert kept["entries"] and all(
+        entry["abstain"] or (entry["claim"] and entry["evidence"][0]["text"])
+        for entry in kept["entries"]
+    )
+    listed = report["policy_answers"]
+    assert [item["index"] for item in listed["answers"]] == [1] and listed["missing"] == []
+    assert listed["answers"][0]["entries"] == kept["entries"]
+    sheet = (results / "policy-answers.md").read_text()
+    assert "## B0 pol-dev-cancel-and-export, run 1" in sheet
+    assert kept["entries"][0]["question"] in sheet
     executions = {row["execution"] for row in rows}
     assert {item["case_execution"] for item in env.ledger.summary()["entries"]} <= executions
     assert report["checks_pass"] is True, report["checks"]

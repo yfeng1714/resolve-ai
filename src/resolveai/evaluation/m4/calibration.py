@@ -20,7 +20,9 @@ An entry records:
   the prompt version, because H_config pins both;
 - ``rerun``: the failed cases rerun after the change, per arm (``B2``, ``B1``). A B2
   rerun needs a ``prompt`` or ``config`` change and a B1 rerun a ``b1`` change: the
-  same arm unchanged would only be a second try.
+  same arm unchanged would only be a second try. ``{"B2": "all", "B0": "all", "B1":
+  "all"}`` instead marks the confirmation pass (``confirm.py``): every development case
+  once more on the final content. It is the last entry a log can hold.
 
 A rerun round refuses to start without its entry, and checks the entry against
 the stage: every case is a development case, the motivating cases ran, the rerun
@@ -49,6 +51,8 @@ LOG = ("docs", "evaluation", "m4", "calibration-log.json")
 KINDS = ("prompt", "b1", "config")
 VERSION_KEYS = {"prompt": "b2", "config": "b2", "b1": "b1"}
 RERUN_ARMS = ("B2", "B1")
+# The rerun field of the entry that authorizes the one confirmation pass.
+CONFIRMATION = {"B2": "all", "B0": "all", "B1": "all"}
 # The fingerprints (``fingerprints.py``) each kind of change may move.
 KIND_COVERS = {
     "prompt": ("b2_prompt", "b0_prompt"),
@@ -73,6 +77,10 @@ class LogError(ValueError):
     """The calibration log is malformed or does not authorize the round."""
 
 
+def is_confirmation(entry: Mapping[str, Any]) -> bool:
+    return entry.get("rerun") == CONFIRMATION
+
+
 def log_path(checkout: Path | None = None) -> Path:
     return (checkout or repo_root()).joinpath(*LOG)
 
@@ -88,6 +96,9 @@ def load_log(path: Path) -> list[dict[str, Any]]:
     problems: list[str] = []
     for position, entry in enumerate(raw["entries"], start=1):
         problems.extend(f"entry {position}: {item}" for item in shape_problems(entry, position))
+    for entry in raw["entries"][:-1]:
+        if isinstance(entry, dict) and is_confirmation(entry):
+            problems.append(f"{entry.get('id')} is the confirmation pass; no change follows it")
     if problems:
         raise LogError("; ".join(problems))
     return list(raw["entries"])
@@ -142,6 +153,8 @@ def shape_problems(entry: Any, position: int) -> list[str]:
             elif bump["from"] == bump["to"]:
                 problems.append(f"versions.{key} does not change the version")
     rerun = entry["rerun"]
+    if is_confirmation(entry):
+        return problems
     if (
         not isinstance(rerun, dict)
         or set(rerun) - set(RERUN_ARMS)
@@ -170,11 +183,13 @@ def authorizing_entry(
     failed: Mapping[str, Iterable[str]],
     previous_versions: Mapping[str, str],
     versions: Mapping[str, str],
+    confirmation: bool = False,
 ) -> dict[str, Any]:
     """The entry that authorizes rerun round ``round_number``, checked against the stage.
 
     ``failed`` maps an arm to its rerunnable cases; ``previous_versions`` and
     ``versions`` are the B2 and B1 versions of the last round and of this round.
+    A rerun round and the ``confirmation`` pass never run under each other's entry.
     """
     if round_number < 2:
         raise LogError("round 1 is the first pass; it needs no entry")
@@ -182,6 +197,12 @@ def authorizing_entry(
     entry = next((item for item in entries if item.get("id") == wanted), None)
     if entry is None:
         raise LogError(f"rerun round {round_number} needs a logged change ({wanted}); none found")
+    if is_confirmation(entry) != confirmation:
+        raise LogError(
+            f"{wanted} authorizes the confirmation pass, not a rerun round"
+            if is_confirmation(entry)
+            else f"{wanted} authorizes a rerun round, not the confirmation pass"
+        )
     known = set(development)
     executed = set(ran)
     problems: list[str] = []
@@ -190,7 +211,8 @@ def authorizing_entry(
             problems.append(f"{case} is not a development case")
         elif case not in executed:
             problems.append(f"{case} has not run in this stage")
-    for arm, cases in entry["rerun"].items():
+    reruns = {} if confirmation else entry["rerun"]
+    for arm, cases in reruns.items():
         allowed = set(failed.get(arm) or ())
         for case in cases:
             if case not in known:
@@ -280,6 +302,8 @@ def render(entries: list[dict[str, Any]]) -> str:
             for key, bump in sorted(entry["versions"].items())
         )
         rerun = "; ".join(f"{arm}: {', '.join(cases)}" for arm, cases in entry["rerun"].items())
+        if is_confirmation(entry):
+            rerun = "every development case, once (the confirmation pass; calibration ends)"
         lines += [
             f"{entry['id']} ({entry['date']}, {', '.join(entry['kinds'])})",
             f"  motivated by: {', '.join(entry['motivated_by'])}",
