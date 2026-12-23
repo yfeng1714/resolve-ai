@@ -339,6 +339,8 @@ LABEL_READERS = {
     "resolveai.evaluation.m4.freeze",
     "resolveai.evaluation.m4.s4",
     "resolveai.evaluation.m4.stops",
+    # It re-grades the saved S4 runs under the owner's label corrections, after the campaign.
+    "resolveai.evaluation.m4.adjudicate",
     # Before the freeze, it sets a model rater's trial on S2's development answers.
     "resolveai.evaluation.m4.rater_trial",
 }

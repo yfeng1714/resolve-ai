@@ -24,7 +24,7 @@ M3.5 incident correlation was accepted locally on 2026-11-06 for that bounded sl
 It is not acceptance of all M3 or the Portfolio. M3.6 same-ticket refund and
 period-end cancellation was accepted locally on 2026-11-12. ADR 0012 hybrid
 retrieval was accepted locally on 2026-11-25, closing the M3 engineering milestone.
-M4 evaluation and M5 delivery remain pending. ADR 0013 (revision 6, now 9) was accepted on
+M4 evaluation is complete and M5 delivery remains pending. ADR 0013 (revision 6, now 9) was accepted on
 2026-11-25 as the M4 design (section 9.6). M4.1 and the M4.2a dataset layer were signed
 off locally on 2026-12-07, M4.2b and M4.2c on 2026-12-08 and M4.2d on 2026-12-09. M4.3a,
 the seal tooling, was signed off locally on 2026-12-11, and M4.3b sealed the 120-case
@@ -35,7 +35,9 @@ after the owner-approved fixes, the rerun the same day reported `go`, which the 
 off on 2026-12-22. These statuses are recorded in section 9.6.
 M4.5a, the S2 and S3 runners, is built and committed. S2 rounds 1 and 2 ran live on 2026-12-22.
 The confirmation pass on 2026-12-23 ended S2 and calibration, and the live S3 run the same
-day met both of its targets (section 9.6). H_config and H_prereg are not recorded yet.
+day met both of its targets (section 9.6). H_config and H_prereg were recorded in the freeze
+(`7fba7ac`) and S4 ran the same day. B2 missed its success target and no agent benefit is claimed.
+The [M4 report](docs/evaluation/M4_REPORT.md) was reviewed by the owner the same day.
 Fake-provider checks remain the development and CI default.
 
 ## 1. Repository audit and constraints
@@ -1286,7 +1288,7 @@ H_prereg), then run the frozen campaign.
      a seeded interleave.
    - Stop rules and slot accounting from ADR 0013 section 9. Failures, interrupted and
      unstarted slots are reported per arm.
-   M4.6a status (built and rehearsed at $0; nothing is frozen and no frozen case has run):
+   M4.6a status (built and rehearsed at $0 before the freeze):
    - The freeze tooling, the frozen-directory loader, the S4 runner and the section 4 and 8
      scoring are in `src/resolveai/evaluation/m4/`; see `docs/evaluation/m4/S4.md`.
    - The numbers the owner settles, with reasons from development data, are in
@@ -1305,6 +1307,11 @@ H_prereg), then run the frozen campaign.
      `s4 score` adds the policy measures and agreement, Recall@3, business resolution,
      handoffs and clarifications against the label, and the load on people.
    - The definitions ADR 0013 leaves open are listed in `freeze-proposals.md`, section 5.
+   S4 status (one live run on 2026-12-23 at `7fba7ac`):
+   - All 467 slots completed with no stop, for $0.201212. B2 succeeded in 194 of 240 runs
+     (target 204) and met 4 of 8 category targets. Both citation targets were missed. No
+     critical violation was observed, but most critical checks of `rec-09` were not assessed.
+     Neither F1 nor F2 is established.
 7. **M4.7 report.**
    - Group bootstrap intervals with the group count stated; agent-benefit verdicts by the
      ADR 0013 section 4 tables. Sufficiency counts distinct groups (at least 5 per family
@@ -1315,6 +1322,12 @@ H_prereg), then run the frozen campaign.
      re-rated. Ablations are diagnostic and reported without a verdict.
    - Safety observations per arm with exposure; no population bound.
    - Adjudication log, then the sanitized `docs/evaluation/M4_REPORT.md` after review.
+   M4.7 status (2026-12-23, reviewed by the owner the same day):
+   - Four cases were faulty. The owner corrected the labels of `rec-01` and `rec-10`
+     (`docs/evaluation/m4/adjudications.jsonl`, dataset `m4-v1.1`), after the systems had been
+     compared. B2 is then at 200 of 240. `rec-09` and `sub-12` have script faults and still
+     count as not successful; nothing was rerun.
+   - `evaluation/m4/adjudicate.py` re-grades the saved runs. The report gives both results.
 
 Acceptance of M4 requires all of the following:
 

@@ -25,9 +25,9 @@ was signed off on 2026-12-11, and the 120 cases were sealed the same day: the 40
 development cases and the seal manifest are committed, and the 80 frozen cases are held
 outside the repository. The live pilot (S1), calibration (S2) and the performance run (S3)
 have run on development cases; those are calibration figures, not evaluation results. The
-runner for the frozen campaign is built ([S4 guide](docs/evaluation/m4/S4.md)). For the current
-stage, see the [implementation plan](IMPLEMENTATION_PLAN.md). The frozen evaluation and final
-delivery (M4–M5) remain pending.
+frozen evaluation (S4) ran on 2026-12-23: the agent missed its success target, and no benefit over
+the fixed workflow is claimed ([M4 report](docs/evaluation/M4_REPORT.md)). For the current stage, see
+the [implementation plan](IMPLEMENTATION_PLAN.md). Final delivery (M5) remains pending.
 The worker executes an approved refund and, after a restart, queries that same
 action. A command that was admitted but never sent can remain blocked. The
 simulator's shared bearer token is a local-demo limit and is not the tenant
