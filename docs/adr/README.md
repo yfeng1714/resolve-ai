@@ -15,6 +15,6 @@ and later user direction. Do not quietly replace them or add unrelated infrastru
 - [0010 — Incident correlation and handoff](0010-incident-correlation-handoff.md) (accepted locally on 2026-11-06)
 - [0011 — Combined refund and period-end cancellation](0011-combined-refund-cancellation.md) (accepted locally on 2026-11-12)
 - [0012 — Hybrid policy retrieval](0012-hybrid-retrieval.md) (M3.7 implementation accepted locally on 2026-11-25; M3 engineering complete)
-- [0013 — Portfolio evaluation design](0013-portfolio-evaluation.md) (accepted 2026-11-25 at revision 6, with the owner's lighter 120-case scope; revision 7 amendment of 2026-12-02 pending review; no data frozen, no live run)
+- [0013 — Portfolio evaluation design](0013-portfolio-evaluation.md) (accepted 2026-11-25 at revision 6, with the owner's lighter 120-case scope; amended by owner decisions up to revision 9 of 2026-12-23)
 
 Every change records problem, alternatives, choice, cost and reconsideration trigger.

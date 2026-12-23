@@ -21,7 +21,8 @@ sends it back on the next turn, so requests grow as they do live, several times
 faster in bytes than in reported tokens. ``reasoning=False`` leaves it out.
 
 A B0 provider (``system="b0"``) is answered with ``FakeB0Provider``'s decisions,
-so the S2 rehearsal runs B0 on its two tools. The request counter is shared by
+so the S2 rehearsal runs B0 on its two tools, and a plan-once provider (A3) with
+``FakePlanOnceProvider``'s. The request counter is shared by
 every sender and guarded by a lock, because S3 runs five executions at once.
 ``delay_s`` makes every answer take that long outside the lock, so concurrent
 executions overlap inside their model calls; ``most_at_once`` records how many
@@ -38,7 +39,7 @@ from dataclasses import dataclass, field
 from typing import Any
 
 from resolveai.agent.live_models import RESPONSES_URL
-from resolveai.agent.provider import FakeB0Provider, FakeProvider
+from resolveai.agent.provider import FakeB0Provider, FakePlanOnceProvider, FakeProvider
 
 CACHE_MODES = ("30m", "12h", "no_breakdown", "no_write", "omit")
 MAX_DELAY_S = 10.0
@@ -110,10 +111,7 @@ class ResponsesStandIn:
                 self._at_once -= 1
             if self.fail_every and number % self.fail_every == 0:
                 return _Response(500, {"error": {"message": "stand-in provider error"}})
-            decider = (
-                FakeB0Provider() if getattr(provider, "system", "") == "b0" else FakeProvider()
-            )
-            action = decider.next_action(seen["snapshot"])
+            action = _decider(provider).next_action(seen["snapshot"])
             output: list[dict[str, Any]] = []
             if self.reasoning:
                 output.append(
@@ -172,6 +170,14 @@ class ResponsesStandIn:
             "input_tokens_details": details,
             "output_tokens_details": {"reasoning_tokens": REASONING_TOKENS},
         }
+
+
+def _decider(provider: Any) -> Any:
+    if getattr(provider, "system", "") == "b0":
+        return FakeB0Provider()
+    if getattr(provider, "planning", "") == "plan_once":
+        return FakePlanOnceProvider()
+    return FakeProvider()
 
 
 def _encrypted(seed: int) -> str:

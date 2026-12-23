@@ -333,6 +333,14 @@ LABEL_READERS = {
     "resolveai.evaluation.m4.s2",
     "resolveai.evaluation.m4.confirm",
     "resolveai.evaluation.m4.s3",
+    # S4 grades the frozen cases: the loader of the custodian's directory, the freeze it
+    # checks first (through S2's and S3's records) and its runner.
+    "resolveai.evaluation.m4.frozen",
+    "resolveai.evaluation.m4.freeze",
+    "resolveai.evaluation.m4.s4",
+    "resolveai.evaluation.m4.stops",
+    # Before the freeze, it sets a model rater's trial on S2's development answers.
+    "resolveai.evaluation.m4.rater_trial",
 }
 
 

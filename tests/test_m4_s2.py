@@ -756,7 +756,9 @@ def test_check_schedule_keeps_each_arm_to_its_cases() -> None:
     with pytest.raises(s1.StageRefused, match="calibration runs development cases only"):
         stage.check_schedule([StageSlot(0, "B2", "ref-07")], moved, labels)
     with pytest.raises(s1.StageRefused, match="unknown arm"):
-        stage.arm("A1")
+        stage.arm("A9")
+    with pytest.raises(s1.StageRefused, match="does not run A1"):
+        stage.check_schedule([StageSlot(0, "A1", "ref-07")], records, labels)
 
 
 # ---- the driver, offline ------------------------------------------------------------

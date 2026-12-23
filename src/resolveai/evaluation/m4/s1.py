@@ -92,6 +92,7 @@ MODEL = "gpt-6-luna"
 REASONING_EFFORT = "low"
 # Stop rules (ADR 0013 section 9).
 UNKNOWN_STOP_MICROS = 50_000
+RAISED_LIMIT = "reviewed_unknown_limit_micros"
 PROVIDER_WINDOW = 20
 PROVIDER_FAIL_SHARE = Decimal("0.20")
 # Later caps: executions x max(p95, planning high) x 1.25, against the placeholders.
@@ -634,8 +635,9 @@ def stop_before(summary: Mapping[str, Any], rows: list[dict[str, Any]]) -> str |
         return "the stage cap is reached: a request settled above its reservation"
     if any(item.get("code") == "budget_ceiling" for item in summary.get("refusals") or []):
         return "the stage cap is reached by a reservation"
-    # A ledger can carry a lower limit: S2's confirmation pass counts earlier folders.
-    limit = min(
+    # A ledger can carry a lower limit: S2's confirmation pass counts earlier folders. Only
+    # S4 can raise it, by the owner's review, and says so under its own key (``stops.py``).
+    limit = int(summary.get(RAISED_LIMIT) or 0) or min(
         UNKNOWN_STOP_MICROS, int(summary.get("unknown_limit_micros") or UNKNOWN_STOP_MICROS)
     )
     if int(summary.get("unknown_micros") or 0) > limit:

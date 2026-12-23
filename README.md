@@ -23,8 +23,10 @@ closing M3. The M4 evaluation design (ADR 0013, 120 cases) was accepted on
 by 2026-12-09. The case seal tooling (M4.3a, [authoring guide](docs/evaluation/m4/AUTHORING.md))
 was signed off on 2026-12-11, and the 120 cases were sealed the same day: the 40
 development cases and the seal manifest are committed, and the 80 frozen cases are held
-outside the repository. The live pilot's runner (M4.4a, [S1 guide](docs/evaluation/m4/S1.md))
-was signed off on 2026-12-12 after a $0 rehearsal; the paid S1 run has not been reviewed yet. Evaluation and final
+outside the repository. The live pilot (S1), calibration (S2) and the performance run (S3)
+have run on development cases; those are calibration figures, not evaluation results. The
+runner for the frozen campaign is built ([S4 guide](docs/evaluation/m4/S4.md)). For the current
+stage, see the [implementation plan](IMPLEMENTATION_PLAN.md). The frozen evaluation and final
 delivery (M4–M5) remain pending.
 The worker executes an approved refund and, after a restart, queries that same
 action. A command that was admitted but never sent can remain blocked. The

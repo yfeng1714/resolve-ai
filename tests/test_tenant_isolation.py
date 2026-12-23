@@ -5,6 +5,7 @@ from __future__ import annotations
 import subprocess
 import sys
 import threading
+import time
 
 import pytest
 from sqlalchemy import text
@@ -15,6 +16,7 @@ from tests.support import (
     approver_headers,
     bound_sessions,
     login,
+    seeing_engine,
     support_headers,
 )
 from tests.test_auth_and_workflow import _refund_count
@@ -41,6 +43,20 @@ def _investigate_as(client, ticket_id: str, headers: dict[str, str]) -> dict:
     response = client.post(f"/tickets/{ticket_id}/runs", headers=headers)
     assert response.status_code == 200, response.text
     return response.json()["data"]
+
+
+def _job_states(settings) -> list[str]:
+    """Every recovery job's state, both tenants'."""
+    found: list[str] = []
+    for tenant_id in (NORTHWIND_TENANT_ID, HARBOR_TENANT_ID):
+        engine = seeing_engine(settings.oracle_database_url, tenant_id)
+        with engine.connect() as connection:
+            found += connection.execute(
+                text("SELECT state FROM app.recovery_job WHERE tenant_id = :tenant"),
+                {"tenant": tenant_id},
+            ).scalars()
+        engine.dispose()
+    return found
 
 
 def _set(connection, tenant_id: str | None) -> None:
@@ -102,7 +118,15 @@ def test_each_tenant_completes_its_own_refund(client, settings, manifest) -> Non
     )
     from resolveai.worker.__main__ import drain
 
-    assert drain(settings, limit=5) == 2
+    # A slow machine can defer a job past the simulator's timeout, so drain until both
+    # jobs have ended. Exactly two exist, and each ends in one refund.
+    for _ in range(60):
+        drain(settings, limit=5)
+        states = _job_states(settings)
+        if not {"queued", "leased"} & set(states):
+            break
+        time.sleep(1)
+    assert states == ["settled", "settled"]
     assert _refund_count(settings, NORTHWIND_PAYMENT) == 1
     assert _refund_count(settings, HARBOR_PAYMENT) == 1
 

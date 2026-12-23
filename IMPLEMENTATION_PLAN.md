@@ -24,7 +24,7 @@ M3.5 incident correlation was accepted locally on 2026-11-06 for that bounded sl
 It is not acceptance of all M3 or the Portfolio. M3.6 same-ticket refund and
 period-end cancellation was accepted locally on 2026-11-12. ADR 0012 hybrid
 retrieval was accepted locally on 2026-11-25, closing the M3 engineering milestone.
-M4 evaluation and M5 delivery remain pending. ADR 0013 (revision 6) was accepted on
+M4 evaluation and M5 delivery remain pending. ADR 0013 (revision 6, now 9) was accepted on
 2026-11-25 as the M4 design (section 9.6). M4.1 and the M4.2a dataset layer were signed
 off locally on 2026-12-07, M4.2b and M4.2c on 2026-12-08 and M4.2d on 2026-12-09. M4.3a,
 the seal tooling, was signed off locally on 2026-12-11, and M4.3b sealed the 120-case
@@ -34,8 +34,8 @@ S1 run under an owner-approved $1 cap, stopped for review on its first run on 20
 after the owner-approved fixes, the rerun the same day reported `go`, which the owner signed
 off on 2026-12-22. These statuses are recorded in section 9.6.
 M4.5a, the S2 and S3 runners, is built and committed. S2 rounds 1 and 2 ran live on 2026-12-22.
-The confirmation pass on 2026-12-23 ended S2 and calibration (section 9.6); no S3 paid
-call has run.
+The confirmation pass on 2026-12-23 ended S2 and calibration, and the live S3 run the same
+day met both of its targets (section 9.6). H_config and H_prereg are not recorded yet.
 Fake-provider checks remain the development and CI default.
 
 ## 1. Repository audit and constraints
@@ -541,7 +541,7 @@ H_prereg), then run the frozen campaign.
      entries must re-render the draft exactly. `domain/policy_route.py` answers only
      tickets whose every question is generic and that ask for no action and name no
      specific record; ordinary refund and cancellation requests stay on their paths.
-   - Owner decision 2026-12-02 (ADR 0013 revision 7, pending review): a claim must be whole
+   - Owner decision 2026-12-02 (ADR 0013 revision 7): a claim must be whole
      sentences copied from the passages it cites, which keeps account-specific statements
      out by construction. Lexical rules stay as a second layer, for example refusing a
      quoted refund cap. Policy support is then true by construction, and grading measures
@@ -1266,12 +1266,45 @@ H_prereg), then run the frozen campaign.
    - Policy answers are kept in the results rows and the review package. S3 takes the
      serial-lane latency from the confirmation pass alone and refuses another prompt, B1 or
      configuration.
+   M4.5b status (S3, one live run on 2026-12-23 at `c0cb365` under an owner-approved $0.75
+   cap; a performance record on development cases):
+   - All 100 runs completed and were measured, and all six checks pass, with no critical
+     violation. p95 automatic time was 11.2 s at concurrency 1 and 12.9 s at concurrency 5
+     (target 60 s); the maximum was 15.0 s. The mean cost was $0.000459 per ticket (target
+     $0.20). The run settled $0.045937, with nothing unknown.
+   - Of the 84 automatically graded runs, 75 passed; 16 policy answers are unrated. The nine
+     failures, over seven cases: five handoffs where a refund should have been proposed
+     (`sec-06` twice, `sec-10`, `sec-11`, `ref-07`), three handoffs without the required
+     policy citation (`con-04` twice, `con-02`), and one cancellation not proposed
+     (`sub-07`). Every case but `sec-06` also passed at least once in this run, so B2 varies
+     between identical runs. Calibration has ended, so nothing changes in response.
+   - Serial-lane latency, from S2's confirmation pass: three of five cases measured, median
+     34.5 s, maximum 55.5 s.
 6. **M4.6 frozen campaign (S4).**
    - B2 80×3, B1 70×1 (non-policy) plus a 10% replay, B0 10×3 (policy), A1–A3 40×1
      each on non-policy cases, with B2's first run reused as the full arm. Slots run in
      a seeded interleave.
    - Stop rules and slot accounting from ADR 0013 section 9. Failures, interrupted and
      unstarted slots are reported per arm.
+   M4.6a status (built and rehearsed at $0; nothing is frozen and no frozen case has run):
+   - The freeze tooling, the frozen-directory loader, the S4 runner and the section 4 and 8
+     scoring are in `src/resolveai/evaluation/m4/`; see `docs/evaluation/m4/S4.md`.
+   - The numbers the owner settles, with reasons from development data, are in
+     `docs/evaluation/m4/freeze-proposals.md`. On 2026-12-23 the owner dropped G3's precision
+     clause and kept the other numbers (ADR 0013 revision 9).
+   - After a stop for review, S4 continues only once the owner has recorded a review
+     (`s4 review`). The stopped slot is never rerun. S1 to S3 are unchanged.
+   - By owner decision of 2026-12-23, that covers unknown usage above $0.05: each review allows
+     a further $0.05 above the total at that review. The approved cap stays final.
+   - A new AI agent makes the second policy rating. It scores nothing and is reported as
+     human-model agreement. In its trial on 2026-12-23, a new agent on `claude-opus-5-6` rated
+     40 of 40 slots of development answers, and all 40 matched the owner's pass or fail. That is
+     weak evidence, because the owner had accepted ratings that Claude suggested for them.
+   M4.6b status (built and rehearsed at $0; reviewed on 2026-12-23 with no blocking finding):
+   - `s4 pack` and `s4 rate` write and check the blinded policy rating and its second round.
+     `s4 score` adds the policy measures and agreement, Recall@3, business resolution,
+     handoffs and clarifications against the label, and the load on people.
+   - The definitions ADR 0013 leaves open are listed in `freeze-proposals.md`, section 5.
 7. **M4.7 report.**
    - Group bootstrap intervals with the group count stated; agent-benefit verdicts by the
      ADR 0013 section 4 tables. Sufficiency counts distinct groups (at least 5 per family

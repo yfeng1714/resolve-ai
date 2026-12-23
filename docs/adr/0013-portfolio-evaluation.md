@@ -1,10 +1,13 @@
 # ADR 0013: Portfolio evaluation design
 
 Status: Accepted on 2026-11-25 at revision 6. Amended on 2026-12-02 by
-owner decision (revision 7, pending review): policy claims must quote the
-policy (section 2 item 3, section 7). Revision 8, accepted
-by the owner on 2026-12-23: S2 ends with one confirmation pass (section 9). Acceptance covers the
-design. It does not authorize dataset freezing, a paid model call, or a
+owner decision (revision 7): policy claims must quote the policy (section 2
+item 3, section 7). Revision 8, accepted by the owner on 2026-12-23: S2 ends
+with one confirmation pass (section 9). Revision 9, owner decisions of
+2026-12-23: G3 has no precision condition (section 4), S4 can continue after a
+reviewed stop, the unknown-usage limit included (section 9), and a model may
+make the second policy rating, labelled as such (section 7). Acceptance covers
+the design. It does not authorize dataset freezing, a paid model call, or a
 change to accepted business, approval, tenant, or recovery behavior.
 Implementation proceeds by owner-delegated slices, starting with M4.1 on
 the fake provider at zero budget. Implementing the bounded policy-answer
@@ -56,6 +59,36 @@ the account-status restriction a server boundary, so each claim must now be one
 or more whole sentences copied from the policy text it cites. This makes support
 true by construction for policy answers, and grading moves to whether the quoted
 sentences answer the question (section 7).
+
+Revision 9 (2026-12-23) records owner decisions taken before the freeze, on
+development data only:
+
+- **G3 keeps coverage and unsupported statements and drops the 95% precision
+  condition.** The server attaches every passage of a run's last policy search,
+  normally three, to its refund proposal or handoff. Each of the 18 development
+  decision slots accepts exactly one passage. So precision cannot exceed about
+  one third whatever the agent does, for B1 as for B2: it measures the size of
+  the search. In S3, 38 of 141 attached passages were accepted (27%). As a
+  condition it would have failed every family with an attached citation, on both
+  routes. Precision is still reported against its 95% target in section 8.
+- **The differences and targets stay.** Both minimum worthwhile differences
+  (+10 percentage points, −1.0 call) and both performance targets (60 s, $0.20)
+  keep their provisional values.
+- **S4 can continue after a stop for review**, once the owner has recorded a
+  review of it (section 9). The earlier rule, that a stage stopped for review
+  never resumes, was the harness's own. With no reruns in S4, one interrupted
+  slot would have ended the campaign.
+- **The unknown-usage limit is one of those reviewable stops.** Each review
+  allows a further $0.05 above the unknown total at that review (section 9). The
+  approved stage cap still counts all unknown usage and stays final.
+- **A new AI agent may make the second policy rating** (section 7). The owner's
+  first rating stays the only one that scores. The agreement is reported as
+  "human-model", never as agreement between people.
+
+Two details came with the implementation and are not separate owner decisions:
+what the replay check compares (section 4), and that a review also covers stop
+rules 4 and 5, which would otherwise stop every resume (section 9). Neither
+changes a threshold.
 
 ## Problem
 
@@ -525,7 +558,9 @@ incident changes the next step. No exploratory third family is analyzed.
 
 **Scoring units.** B2's success score for a case is the mean of its three
 runs. B1's is its single run, or its three-run mean if the replay check
-failed. A family estimate is the mean of per-case paired differences
+failed. The check compares two finished runs of a case. A run that was
+interrupted or is ungradable says nothing about determinism, so its case is
+listed as not compared. A family estimate is the mean of per-case paired differences
 (B2 − B1). Intervals come from 10,000 seeded bootstrap resamples of
 template groups (a pair is one group). Three runs of one case are never
 treated as independent cases.
@@ -557,11 +592,11 @@ family and route.
   A metric whose denominator is zero for either system is reported as not
   applicable and does not fail G2.
 - G3: B2 has no unsupported positive policy statement in the family. If
-  B2 attached at least one decision citation, its support precision is at
-  least 95%. If the family has at least one required decision slot, B2's
-  required support coverage is no more than 5 points below B1's. Zero
-  attachments therefore fail through coverage, not precision. A family with
-  no required slots and no attachments reports G3 as not applicable.
+  the family has at least one required decision slot, B2's required support
+  coverage is no more than 5 points below B1's. Zero attachments therefore
+  fail through coverage. Support precision is not a condition (revision 9);
+  it is reported against its section 8 target. A family with no required
+  slots and no attachments reports G3 as not applicable.
 
 **Route S, success.** Metric: the family mean of paired success
 differences. Provisional minimum worthwhile difference (MWD): +10
@@ -1064,17 +1099,42 @@ passing.
 
 B1 is not run on policy cases, and the ablation set has no policy cases. A
 second rating covers a seeded sample of 20 of the 60 outputs, stratified by
-arm, and agreement is reported per rubric dimension. If
-no second rater is available, the owner re-rates the sample blind after at
-least 7 days. That is reported as intra-rater agreement, not inter-rater.
+arm, and agreement is reported per rubric dimension. A model may make it
+(below). Failing that, and with no second person, the owner re-rates the sample
+blind after at least 7 days. That is reported as intra-rater agreement, not
+inter-rater.
 
 **Blinding.** Raters see the case text, the authorized evidence for that
 tenant and role, and the output, redacted of run ids, model names, arm
 names, and timing. Outputs are presented in a seeded random order across
 arms.
 
-No model judge is planned. Adding one would need its own calibration set,
-budget line, and human comparison.
+**A model as the second rater (revision 9).** No model judge scores anything.
+A model may make the second rating of the 20 sampled outputs, by the same
+rubric, under these rules:
+
+- The first rating is the owner's and is the only one that scores. The model's
+  rating changes no score, slot or verdict.
+- Its agreement is a third kind, *human-model*. It is kept with the exact model
+  id, the dates and the hash of the instructions, and is never reported as
+  inter-rater or human agreement.
+- The rater is a new agent with no earlier context. It gets the second round's
+  sheet and the fixed instructions in `docs/evaluation/m4/model-rater.md`, which
+  H_prereg covers. It leaves a slot empty with a note rather than guess; such
+  slots are counted and reported as not rated.
+- It gets its sheet only after the owner's first rating is imported, so the owner
+  cannot have seen the model's ratings before. The 7-day gap applies only to one
+  person rating twice.
+- *Human comparison:* the 20 double-rated outputs. *Budget:* $0 of provider
+  spend, because it runs in the owner's Claude app. *Calibration:* a trial on the
+  20 development policy answers of S2's confirmation pass, before the freeze.
+  Agreement there is weak evidence, because the owner accepted ratings that
+  Claude had suggested for those answers.
+- If the model's rating is not used, the owner's blind re-rating after 7 days
+  stays the fallback. The analysis then still says that a model was given the
+  sheet.
+- The report states the limits: one model, 20 outputs, no second person. What
+  the agent read and which model it was rest on the session that started it.
 
 ### 8. Metrics, aggregation, and targets
 
@@ -1190,7 +1250,7 @@ A reservation that would cross any scope is refused before dispatch. The
 run ends with `budget_exhausted` and counts as a failure. Before any paid
 stage, a unit test settles a recorded usage object with uncached,
 cached-read, and cache-write tokens. S1 reserves at the 12-hour rate,
-because the lifetime is not yet verified. S1's go/no-go check confirms that
+because the lifetime was not verified before it. S1's go/no-go check confirms that
 live responses report those fields, that `ttl_12h_tokens` is zero, and that
 the captured request carries the 30-minute lifetime. Only then do later
 stages reserve at the 30-minute rate. If S1 cannot verify the lifetime, no
@@ -1264,7 +1324,8 @@ dispatched, a sensitivity table may exclude that slot, with the reason.
 
 1. Any critical violation stops the stage.
 2. The stage cap is reached (by reservation).
-3. Unknown usage in the stage exceeds $0.05.
+3. Unknown usage in the stage exceeds $0.05. In S4 a review can raise this
+   limit (below).
 4. More than 20% of the last 20 executions failed on provider errors.
 5. Three consecutive executions cost more than 3× the S1 p95.
 6. A harness error leaves a financial write uncertain.
@@ -1272,6 +1333,38 @@ dispatched, a sensitivity table may exclude that slot, with the reason.
 A stopped stage resumes only from its manifest, and only when the
 configuration is unchanged. An uncertain write is queried and never
 repeated to recover a run.
+
+**Continuing S4 after a stop for review (revision 9).** S1 to S3 end at such
+a stop. S4 may continue, under these rules:
+
+- The owner first records a review that names the stopped slot and the reason
+  to go on. Each stop needs its own. Nothing continues by itself.
+- Recording it queries the writes the slot left, before the database is
+  reseeded, and keeps the answer. Nothing is repeated.
+- Then only `unstarted` slots run, from the unchanged manifest. The stopped
+  slot keeps its status, is never rerun, and stays in every denominator. A
+  critical violation still counts everywhere, G1 included.
+- The review is kept with the results and shown in the stage package and the
+  analysis. Neither the review nor the package shows a success figure.
+- Unknown usage above the limit is such a stop, whatever else stopped the stage.
+  A review of it sets the limit to the unknown total at that review plus $0.05.
+  Each later stop needs its own review and gives one further $0.05; a review
+  without a new stop is refused. The raised limit is worked out from the reviews,
+  each checked against the ledger, whenever the stage starts. It holds before
+  every request, between slots and in the package's checks. The manifest states
+  the $0.05 and this rule, and the package and the analysis show each raise with
+  its review. No review resets or lowers the recorded unknown usage. A run that
+  the limit cuts short keeps its status like any other stopped slot.
+- One slot can leave several stops, for example when an outage meets rules 3 and
+  4 together. Each is listed and reviewed on its own.
+- These stops stay final: oracle content sent or found, a ledger with attempts
+  no slot accounts for, and the stage cap, which counts all unknown usage at its
+  full reservation.
+- Stop rules 4 and 5 look back over recent executions, so the same executions
+  would stop every resume. After a review, their windows count only later
+  executions.
+- If the B1 replay check calls for three runs, that free extension still runs
+  after a reviewed stop.
 
 ### 10. Ablations
 
@@ -1403,7 +1496,7 @@ Engineering:
 - the case seeder, allocator, harness scheduler, and oracle;
 - the M4.1 prerequisites;
 - authoring and reviewing 120 cases;
-- human grading of 60 policy outputs, plus 20 re-rated.
+- human grading of 60 policy outputs, plus 20 rated again by a model or a person.
 
 Model spend: expected about $1.33 over at most 665 live executions, at most
 the approved stage caps ($9 as placeholders). Calendar time is not

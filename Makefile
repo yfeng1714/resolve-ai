@@ -1,4 +1,4 @@
-.PHONY: env check-setup db-up db-down migrate seed api simulator worker web test check m4-s1-rehearse m4-s2-rehearse m4-s2-rehearse-confirm m4-s3-rehearse
+.PHONY: env check-setup db-up db-down migrate seed api simulator worker web test check m4-s1-rehearse m4-s2-rehearse m4-s2-rehearse-confirm m4-s3-rehearse m4-s4-rehearse
 
 export PYTHONPATH := $(CURDIR)/src
 UV := UV_CACHE_DIR=$(CURDIR)/.uv-cache uv
@@ -60,3 +60,7 @@ m4-s2-rehearse-confirm:
 
 m4-s3-rehearse:
 	$(UV) run python -m resolveai.evaluation.m4.s3 rehearse
+
+# The whole S4 matrix on synthetic cases; roughly 40 minutes.
+m4-s4-rehearse:
+	$(UV) run python -m resolveai.evaluation.m4.s4 rehearse

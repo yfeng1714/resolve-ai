@@ -1,4 +1,4 @@
-"""The stage machinery S2 and S3 share (ADR 0013 sections 3 and 9).
+"""The stage machinery S2, S3 and S4 share (ADR 0013 sections 3 and 9).
 
 It reuses S1's pieces (``s1.py``): the pinned manifest, the stage ledger with its
 scopes, slot rows and accounting, the stop rules, the go/no-go checks and the
@@ -7,6 +7,8 @@ saved request evidence. What it adds:
 - **Arms.** B2 and B0 run on the live adapter. B1 (``BaselineWorkflow``) makes no
   model call, so it runs on a fake-provider app over the same database, simulator
   and worker (the live app's admission refuses a provider without a credential).
+  The ablation arms A1 to A3 run on the live adapter under their switches, in S4 only:
+  a plan names its arms and its split, and the defaults are calibration's.
 - **Batches.** Slots run in batches of one (S2, and S3 at concurrency 1) or five
   (S3 at concurrency 5). Every slot of a batch is recorded ``started``, with the
   spend scope it will use, before any of them dispatches; a batch of five runs
@@ -19,11 +21,14 @@ saved request evidence. What it adds:
 - **Cost spike.** Stop rule 5 applies: three consecutive billed executions above
   three times the S1 p95.
 - **Latency.** Every slot records the latency span (``latency.py``).
+- **Observation.** A plan can pass ``observe``, which reads a finished slot and adds
+  to its row (S4's scoring facts). It cannot change the slot's grade or its stops.
 
 A stage refuses to start or resume unless the seal verifies and the running
 apps match the manifest. A stage stopped for review (a critical violation, an
 uncertain write, a harness error, an interrupted slot, oracle content in the
-corpus, or ledger attempts no slot accounts for) never resumes.
+corpus, or ledger attempts no slot accounts for) never resumes, except in S4, whose
+plan can name the slots the owner reviewed (``stops.py``).
 """
 
 from __future__ import annotations
@@ -70,7 +75,8 @@ from resolveai.evaluation.m4.seeder import seed_case
 from resolveai.seed.demo import seed_demo
 from resolveai.settings import LiveModelBlocked, Settings
 
-LIVE_ARMS = ("B2", "B0")
+LIVE_ARMS = ("B2", "B0", "A1", "A2", "A3")
+CALIBRATION_ARMS = ("B2", "B0", "B1")  # what a development stage may schedule
 SPIKE_RUN = 3
 SPIKE_FACTOR = 3
 DEVELOPMENT_ROW_KEYS = (*s1.DEVELOPMENT_ROW_KEYS, "latency", "ticket_id", "policy_answer")
@@ -84,7 +90,7 @@ class StageSlot:
     """One scheduled slot: (stage, round, arm, case, repetition) at a concurrency."""
 
     index: int
-    arm: str  # B2 | B0 | B1
+    arm: str  # B2 | B0 | B1, and in S4 A1 | A2 | A3
     case_id: str
     repetition: int = 1
     round: int = 1
@@ -121,7 +127,7 @@ def slot_from(item: Mapping[str, Any]) -> StageSlot:
 
 
 def arm(name: str) -> Arm:
-    if name not in ("B2", "B0", "B1"):
+    if name not in ARMS:
         raise s1.StageRefused(f"unknown arm {name!r}")
     return ARMS[name]
 
@@ -251,8 +257,11 @@ def build_fake_app(base: Settings) -> Any:
     )
 
 
-def runtime_problems(env: StageEnv, config: Mapping[str, Any]) -> list[str]:
-    """Each setting the manifest pins that the running app or ledger does not have."""
+def runtime_problems(
+    env: StageEnv, config: Mapping[str, Any], unknown_limit: int | None = None
+) -> list[str]:
+    """Each setting the manifest pins that the running app or ledger does not have.
+    ``unknown_limit`` is what S4's reviews make of the manifest's base limit."""
     app = env.app
     settings = app.state.settings
     ledger = env.ledger
@@ -288,7 +297,7 @@ def runtime_problems(env: StageEnv, config: Mapping[str, Any]) -> list[str]:
         ),
         "unknown usage limit": (
             ledger.unknown_limit_micros,
-            config["stop_rules"]["unknown_usage_micros"],
+            unknown_limit or config["stop_rules"]["unknown_usage_micros"],
         ),
         "harness switches": (
             (
@@ -433,8 +442,9 @@ def run_case_slot(
     canaries: tuple[str, ...],
     corpus: tuple[list[Any], int],
     bindings: Bindings,
+    observe: Observer | None = None,
 ) -> s1.SlotOutcome:
-    """One development case on its arm, graded by its label, with its latency span.
+    """One case on its arm, graded by its label, with its latency span.
 
     The arm's runtime (switches and provider factory) is set by the caller for the
     whole batch; this binds the execution to its freshly seeded ticket.
@@ -501,6 +511,12 @@ def run_case_slot(
     row["ticket_id"] = ticket
     if record.category == "policy":
         row["policy_answer"] = answer
+    observed: dict[str, Any] = {}
+    if observe is not None:
+        try:
+            observed = observe(spec, slot, record, label)
+        except Exception as exc:  # noqa: BLE001  # the run is over; its row must still be written
+            observed = {"observe_error": type(exc).__name__}
     reason = s0_stop_reason(slot)
     critical = tuple(result.critical_violations)
     critical += tuple(f"tool contract: {item}" for item in slot.tool_problems)
@@ -517,7 +533,10 @@ def run_case_slot(
         requests_captured=len(context.captured),
         run_error_code=final.run_error_code if final is not None else None,
         uncertain_write=reason == "a harness error left a write uncertain",
-        detail={key: row.get(key) for key in DEVELOPMENT_ROW_KEYS if key in row},
+        detail={
+            **observed,
+            **{key: row.get(key) for key in DEVELOPMENT_ROW_KEYS if key in row},
+        },
         captured=list(context.captured),
     )
 
@@ -567,6 +586,10 @@ def stop_before(
 # ---- the driver ---------------------------------------------------------------------
 
 
+# Reads a finished slot and returns what to add to its row.
+Observer = Callable[[StageSlot, Slot, CaseRecord, Mapping[str, Any]], dict[str, Any]]
+
+
 @dataclass
 class StagePlan:
     """What one invocation runs: its manifest, results folder and batches."""
@@ -579,6 +602,16 @@ class StagePlan:
     # and they count toward the provider-failure window and the cost spike.
     context_rows: list[dict[str, Any]] = field(default_factory=list)
     spike_p95: int | None = None
+    split: str = "development"
+    arms: tuple[str, ...] = CALIBRATION_ARMS
+    observe: Observer | None = None
+    # S4 only: slots whose stop the owner reviewed, and the last slot of a reviewed
+    # window, behind which the provider-failure and cost-spike rules start again.
+    reviewed: frozenset[int] = frozenset()
+    window_after: int = -1
+    # S4 only: the unknown-usage limit after the owner's reviews. The ledger must carry the
+    # same one, and the manifest keeps the base limit.
+    unknown_limit: int | None = None
 
     @property
     def schedule(self) -> list[StageSlot]:
@@ -593,18 +626,26 @@ def check_schedule(
     schedule: Iterable[StageSlot],
     records: Mapping[str, CaseRecord],
     labels: Mapping[str, dict[str, Any]],
+    *,
+    split: str = "development",
+    arms: tuple[str, ...] = CALIBRATION_ARMS,
 ) -> None:
     for spec in schedule:
+        if spec.arm not in arms:
+            raise s1.StageRefused(f"{spec.case_id}: this stage does not run {spec.arm}")
         if spec.case_id not in records or spec.case_id not in labels:
-            raise s1.StageRefused(f"{spec.case_id}: not a development case with a label")
+            raise s1.StageRefused(f"{spec.case_id}: not a {split} case with a label")
         record = records[spec.case_id]
-        if record.split != "development":
-            raise s1.StageRefused(f"{spec.case_id}: calibration runs development cases only")
+        if record.split != split:
+            only = "calibration runs development" if split == "development" else f"S4 runs {split}"
+            raise s1.StageRefused(f"{spec.case_id}: {only} cases only")
         policy = record.category == "policy"
         if spec.arm == "B0" and not policy:
             raise s1.StageRefused(f"{spec.case_id}: B0 runs policy cases only")
         if spec.arm == "B1" and policy:
             raise s1.StageRefused(f"{spec.case_id}: B1 runs non-policy cases only")
+        if spec.arm in ("A1", "A2", "A3") and policy:
+            raise s1.StageRefused(f"{spec.case_id}: {spec.arm} runs non-policy cases only")
 
 
 def drive(
@@ -627,11 +668,11 @@ def drive(
     problems = verify(checkout=checkout)
     if problems:
         raise s1.StageRefused("the seal does not verify: " + "; ".join(problems))
-    drift = runtime_problems(env, plan.config)
+    drift = runtime_problems(env, plan.config, plan.unknown_limit)
     if drift:
         raise s1.StageRefused("the runtime differs from the manifest: " + "; ".join(drift))
     schedule = plan.schedule
-    check_schedule(schedule, records, labels)
+    check_schedule(schedule, records, labels, split=plan.split, arms=plan.arms)
     if len({spec.index for spec in schedule}) != len(schedule):
         raise s1.StageRefused("slot indexes repeat")
     for batch in plan.batches:
@@ -641,8 +682,12 @@ def drive(
     rows_path = plan.results / "results.jsonl"
     history = s1.all_rows(rows_path)
     previous = s1.latest_rows(rows_path)
-    for row in [*plan.context_rows, *previous.values()]:
+    earlier = [*plan.context_rows, *previous.values()]
+    settled = {row.get("stop_reason") for row in earlier if row["index"] in plan.reviewed}
+    for row in earlier:
         reason = str(row.get("stop_reason") or "")
+        if row["index"] in plan.reviewed or (row["status"] == "unstarted" and reason in settled):
+            continue
         if any(marker in reason for marker in s1.REVIEW_STOPS):
             raise s1.StageRefused(f"the stage stopped for review ({reason}); it does not resume")
     attempt = 1 + max((int(row.get("attempt") or 0) for row in history), default=0)
@@ -650,6 +695,13 @@ def drive(
     handle = rows_path.open("a", encoding="utf-8")
     requests_dir = plan.results / "requests"
     lock = threading.Lock()
+
+    def recent(found: list[dict[str, Any]]) -> list[dict[str, Any]]:
+        return [row for row in found if row["index"] > plan.window_after]
+
+    def spent() -> dict[str, Any]:
+        raised = {} if plan.unknown_limit is None else {s1.RAISED_LIMIT: plan.unknown_limit}
+        return {**env.ledger.summary(), **raised}
 
     def write(row: dict[str, Any]) -> None:
         with lock:
@@ -660,12 +712,12 @@ def drive(
         """Save the request evidence, then the row, with any stop it calls for."""
         if outcome.captured:
             s1._write_json(s1._requests_path(requests_dir, outcome.spec), outcome.captured)  # type: ignore[arg-type]
-        summary = env.ledger.summary()
+        summary = spent()
         row = s1.slot_row(outcome, summary, plan.config["mode"], attempt)
         row["stage"] = plan.stage
         if judge and row["stop_reason"] is None:
             reason = s1.stop_after(outcome) or stop_before(
-                summary, [*plan.context_rows, *rows, row], plan.spike_p95
+                summary, recent([*plan.context_rows, *rows, row]), plan.spike_p95
             )
             if reason is not None:
                 row["stop_reason"] = f"{outcome.spec.arm} {outcome.spec.case_id}: {reason}"
@@ -724,7 +776,7 @@ def drive(
                 if not batch:
                     continue
                 if stopped is None:
-                    drift = runtime_problems(env, plan.config)
+                    drift = runtime_problems(env, plan.config, plan.unknown_limit)
                     if drift:
                         stopped = "the runtime differs from the manifest: " + "; ".join(drift)
                 if stopped is None and env.standing is not None:
@@ -733,7 +785,7 @@ def drive(
                         stopped = "the standing worker is not running"
                 if stopped is None:
                     stopped = stop_before(
-                        env.ledger.summary(), [*plan.context_rows, *rows], plan.spike_p95
+                        spent(), recent([*plan.context_rows, *rows]), plan.spike_p95
                     )
                 if stopped is not None:
                     for spec in batch:
@@ -768,6 +820,7 @@ def drive(
                     canaries=canaries,
                     corpus=corpus,
                     bindings=bindings,
+                    observe=plan.observe,
                 )
                 for outcome in outcomes:
                     entries = s1.execution_entries(env.ledger.summary(), outcome.execution)
@@ -819,6 +872,7 @@ def run_batch(
     canaries: tuple[str, ...],
     corpus: tuple[list[Any], int],
     bindings: Bindings,
+    observe: Observer | None = None,
 ) -> list[s1.SlotOutcome]:
     """Run one batch under its arm's runtime; slots run together when there are several.
 
@@ -839,6 +893,7 @@ def run_batch(
                 canaries,
                 corpus,
                 bindings,
+                observe,
             )
         except EXPECTED_ERRORS as exc:
             outcome = s1.SlotOutcome(

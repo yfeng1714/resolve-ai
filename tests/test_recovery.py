@@ -7,6 +7,7 @@ import signal
 import subprocess
 import sys
 import time
+from datetime import datetime, timedelta
 from pathlib import Path
 
 import pytest
@@ -22,6 +23,7 @@ from tests.support import (
 )
 from tests.test_auth_and_workflow import _investigate, _refund_count
 
+from resolveai.clock import utcnow
 from resolveai.services import recovery
 from resolveai.worker.__main__ import drain
 
@@ -466,14 +468,13 @@ def _operation_attempts(settings, action_id: str) -> int:
     return int(value or 0)
 
 
-def _attempts(settings, job_id: str) -> tuple[int, float]:
+def _attempts(settings, job_id: str) -> tuple[int, datetime]:
     engine = seeing_engine(settings.oracle_database_url)
     with engine.connect() as connection:
-        count, delay = connection.execute(
+        count, next_attempt_at = connection.execute(
             text(
                 """
-                SELECT attempt_count,
-                       EXTRACT(EPOCH FROM (next_attempt_at - clock_timestamp()))
+                SELECT attempt_count, next_attempt_at
                 FROM app.recovery_job
                 WHERE id = :job_id
                 """
@@ -481,7 +482,7 @@ def _attempts(settings, job_id: str) -> tuple[int, float]:
             {"job_id": job_id},
         ).one()
     engine.dispose()
-    return int(count), float(delay)
+    return int(count), next_attempt_at
 
 
 def test_lease_expiry_during_settlement_rolls_back(
@@ -679,11 +680,15 @@ def test_failed_verification_retries_then_blocks(client, settings, manifest, mon
             assert claimed is not None
             jid, token, generation = claimed
             assert recovery._admit(db, tools, jid, token, generation) is True
+            before = utcnow()
             recovery._settle_or_retry(db, tools, jid, token, generation)
+            after = utcnow()
         assert _job(settings)["state"] == "queued"
-        attempts, delay = _attempts(settings, job_id)
+        attempts, next_attempt_at = _attempts(settings, job_id)
         assert attempts == 1
-        assert 0 < delay <= 1.5
+        # Against the clock when it was scheduled, however long the read takes.
+        backoff = timedelta(seconds=1)
+        assert before + backoff <= next_attempt_at <= after + backoff
         assert _ledger_status(settings, job_id) == "pending"
         with engine.begin() as connection:
             connection.execute(
