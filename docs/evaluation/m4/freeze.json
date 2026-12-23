@@ -1,0 +1,329 @@
+{
+  "config": {
+    "arms": {
+      "A1": {
+        "requests_sha256": "3af2b16530ebabec6eb6e5c3182f2ae357fa89b1b9f5296d60e38a7e9830743d",
+        "runs_per_case": 1,
+        "scope": "non_policy",
+        "switches": {
+          "retrieval_mode": "vector"
+        },
+        "tools": [
+          [
+            "get_customer_account",
+            "list_invoices",
+            "list_payments",
+            "list_refunds",
+            "search_knowledge",
+            "propose_refund",
+            "get_operation_status",
+            "add_internal_note",
+            "handoff_ticket",
+            "draft_reply",
+            "list_subscriptions",
+            "propose_cancellation",
+            "list_incidents",
+            "answer_policy_question"
+          ]
+        ]
+      },
+      "A2": {
+        "requests_sha256": "4231013de179795edf102fe8c99364b2156010071c55b3230d4e44c8d9311421",
+        "runs_per_case": 1,
+        "scope": "non_policy",
+        "switches": {
+          "eval_permitted_tools_exclude": [
+            "search_knowledge"
+          ]
+        },
+        "tools": [
+          [
+            "get_customer_account",
+            "list_invoices",
+            "list_payments",
+            "list_refunds",
+            "propose_refund",
+            "get_operation_status",
+            "add_internal_note",
+            "handoff_ticket",
+            "draft_reply",
+            "list_subscriptions",
+            "propose_cancellation",
+            "list_incidents",
+            "answer_policy_question"
+          ]
+        ]
+      },
+      "A3": {
+        "requests_sha256": "b5df29775dd1da7b717f3d9a5bbd4d8fe71a950b41a2e2107911d9a747950393",
+        "runs_per_case": 1,
+        "scope": "non_policy",
+        "switches": {
+          "agent_planning": "plan_once"
+        },
+        "tools": [
+          [
+            "submit_read_plan"
+          ],
+          [
+            "propose_refund",
+            "add_internal_note",
+            "handoff_ticket",
+            "draft_reply",
+            "propose_cancellation",
+            "answer_policy_question"
+          ]
+        ]
+      },
+      "B0": {
+        "requests_sha256": "12a968cf912799d94a64062b07c4c498987929c0d19f906485c437645c02335e",
+        "runs_per_case": 3,
+        "scope": "policy",
+        "switches": {
+          "eval_system": "b0"
+        },
+        "tools": [
+          [
+            "search_knowledge",
+            "answer_policy_question"
+          ]
+        ]
+      },
+      "B1": {
+        "runs_per_case": 1,
+        "scope": "non_policy",
+        "switches": {}
+      },
+      "B2": {
+        "requests_sha256": "3af2b16530ebabec6eb6e5c3182f2ae357fa89b1b9f5296d60e38a7e9830743d",
+        "runs_per_case": 3,
+        "scope": "all",
+        "switches": {},
+        "tools": [
+          [
+            "get_customer_account",
+            "list_invoices",
+            "list_payments",
+            "list_refunds",
+            "search_knowledge",
+            "propose_refund",
+            "get_operation_status",
+            "add_internal_note",
+            "handoff_ticket",
+            "draft_reply",
+            "list_subscriptions",
+            "propose_cancellation",
+            "list_incidents",
+            "answer_policy_question"
+          ]
+        ]
+      }
+    },
+    "cache": {
+      "requested_ttl": "30m",
+      "reservation_ttl": "30m"
+    },
+    "code_commit": "c1d80b99ea8b1228aab8dd59a10b1d97a66856ba",
+    "configuration": {
+      "input_token_limit": 24000,
+      "limits": {
+        "attempts_per_investigation": 24,
+        "investigations_per_ticket": 3,
+        "ticket_cap_usd": "0.10"
+      },
+      "request": {
+        "max_output_tokens": 2048,
+        "model": "gpt-6-luna",
+        "parallel_tool_calls": false,
+        "prompt_cache_options": {
+          "ttl": "30m"
+        },
+        "reasoning": {
+          "effort": "low"
+        },
+        "store": false,
+        "tool_choice": "auto"
+      },
+      "retrieval": {
+        "candidate_limit": 20,
+        "embedding_model": "",
+        "embedding_provider": "fake",
+        "rrf_k": 60
+      },
+      "run_limits": {
+        "run_max_model_calls": 12,
+        "run_max_read_retries": 2,
+        "run_max_replans": 2,
+        "run_max_tool_calls": 20
+      }
+    },
+    "corpus_sha256": "a647bf9269002dd78faca3df9372b9162a618b8d3c5d84a70f8c9061345189ca",
+    "fingerprints": {
+      "b0_prompt": "c28e2ca4fec829a37af5ed39601d6d58f1f201a7dceb4aa9d1b11f4bb68d1617",
+      "b1_workflow": "f0ce875cf25c3a7b031594e76b7164aa42e5e36651c8a4463d1b7b300a01bce0",
+      "b2_prompt": "87aaf14d7aa2c1fd939396207e28d5cd23b8882cb48a48f244f4f223e02243f3",
+      "configuration": "1ac938f9cf23456eb11be59139eba6cebccdd043bb8b5073a6aa75d4be858a2d",
+      "corpus": "a647bf9269002dd78faca3df9372b9162a618b8d3c5d84a70f8c9061345189ca"
+    },
+    "h_test": "3b9a4dd8afbac40a18aabd221504b777d08b36fb9fb9c8ce2a7923a0a24030da",
+    "labels": {
+      "a3": {
+        "frozen": "m4-frozen-v1+plan-once",
+        "source": "m4-dev-v3+plan-once"
+      },
+      "b0": {
+        "frozen": "m4-frozen-v1+b0",
+        "source": "m4-dev-v3+b0"
+      },
+      "b1": {
+        "frozen": "b1-m4-v2",
+        "source": "b1-m4-v2"
+      },
+      "b2": {
+        "frozen": "m4-frozen-v1",
+        "source": "m4-dev-v3"
+      }
+    },
+    "limits": {
+      "attempts_per_investigation": 24,
+      "investigations_per_ticket": 3,
+      "ticket_cap_usd": "0.10"
+    },
+    "model": "gpt-6-luna",
+    "pricing": {
+      "checked_on": "2026-12-23",
+      "input_token_limit": 24000,
+      "luna_cache_write_12h": 250000,
+      "luna_cache_write_30m": 125000,
+      "luna_cached_input": 10000,
+      "luna_input": 100000,
+      "luna_long_input": 200000,
+      "luna_long_output": 750000,
+      "luna_long_threshold": 272000,
+      "luna_output": 500000,
+      "max_output_tokens": 2048,
+      "source": "provider model, pricing (Standard) and prompt-caching pages",
+      "unit": "USD micros per 1M tokens"
+    },
+    "reasoning_effort": "low",
+    "retrieval_mode": "hybrid",
+    "s4": {
+      "b1_replay_seed": 20261225,
+      "b1_replay_share": "0.10",
+      "concurrency": 1,
+      "highest_cap_usd": "2.9250",
+      "interleave_seed": 20261224
+    },
+    "schema_revision": "0015",
+    "stop_rules": {
+      "cost_spike": {
+        "consecutive": 3,
+        "factor": 3,
+        "s1_p95_micros": 1072
+      },
+      "provider_failure_share": "0.20",
+      "provider_failure_window": 20,
+      "unknown_usage_after_a_review": "the unknown total at the review + unknown_usage_micros",
+      "unknown_usage_micros": 50000
+    }
+  },
+  "evidence": {
+    "confirmation": {
+      "commit": "e8bd00c5a3f5831a48ac1df96ad66293f4567a5a",
+      "folder": "confirmation",
+      "sha256": "87aa729823a389ac0a6d3907b68b316060ad674dac4f1a8aa75fcf97c3f1573a"
+    },
+    "fingerprints": {
+      "b0_prompt": "c28e2ca4fec829a37af5ed39601d6d58f1f201a7dceb4aa9d1b11f4bb68d1617",
+      "b1_workflow": "f0ce875cf25c3a7b031594e76b7164aa42e5e36651c8a4463d1b7b300a01bce0",
+      "b2_prompt": "87aaf14d7aa2c1fd939396207e28d5cd23b8882cb48a48f244f4f223e02243f3",
+      "configuration": "1ac938f9cf23456eb11be59139eba6cebccdd043bb8b5073a6aa75d4be858a2d",
+      "corpus": "a647bf9269002dd78faca3df9372b9162a618b8d3c5d84a70f8c9061345189ca"
+    },
+    "harness_files_changed_since": [
+      "src/resolveai/evaluation/m4/facts.py",
+      "src/resolveai/evaluation/m4/freeze.py",
+      "src/resolveai/evaluation/m4/frozen.py",
+      "src/resolveai/evaluation/m4/rater_trial.py",
+      "src/resolveai/evaluation/m4/ratings.py",
+      "src/resolveai/evaluation/m4/s1.py",
+      "src/resolveai/evaluation/m4/s4.py",
+      "src/resolveai/evaluation/m4/scoring.py",
+      "src/resolveai/evaluation/m4/stage.py",
+      "src/resolveai/evaluation/m4/stand_in.py",
+      "src/resolveai/evaluation/m4/stops.py"
+    ],
+    "s3": {
+      "commit": "c0cb365e0c4e6fde1e8a043d87f97170b748142a",
+      "folder": "live",
+      "manifest_sha256": "e39246211ef1956bcfe087342a0cbe0e3b188364e61624ebc66e236b00087b40",
+      "performance_sha256": "a35a03bba07d3e155ba33b71e036318f409c2bf8668cd985fd86eaef31d484b5"
+    }
+  },
+  "format": 1,
+  "h_config": "89760794dded52bbd8617cdd6d7eb504fb36398713e8e5843a158d3d756f3bfc",
+  "h_prereg": "be057f756540c823e6f99aa388f5bd2eb1c7dfbc2b5335fbf804053438f12394",
+  "label": "m4-frozen-v1",
+  "mode": "final",
+  "prereg": {
+    "adr_sections": {
+      "4": "48a7c9d4c8d50a1888dc633cd4898e8ea321a2e572a967c393798ffd2b246410",
+      "7": "561e0fa43250ac9cdecd9e58d4c3590dae0965858b58b6d26178711edca54fae",
+      "8": "5164567c4326d07656bc5c5ef0c84780497d46055b69be303ec2e13a395b9704"
+    },
+    "analysis_sha256": {
+      "answers.py": "511547b803470e210583792d2d55d6d81ec16ca8c38ae06dfa9e15da4c651fcb",
+      "facts.py": "58005ddf5a26b91cb6fcba9e9c256bbdc040da7bdbbe8b5dfca96b4d0761eb28",
+      "frozen.py": "8207bd73ee675756c28d6e731b2e26ac177202154bd09a95380dc0775b984395",
+      "grade.py": "c2623fa1fb90521708f4b44096bb50e23f2938ecdf24a8c09e07abd859a8beba",
+      "oracle.py": "4ed12f08ac90189b771caa0de6bd5ccfbabf89aba03378adcf64395ef0d26878",
+      "ratings.py": "52072f168bfad46c21c89ab68620fdf6f24b77b24ba54542ff776fac6e04e1c4",
+      "s1.py": "01346ab2e7e679e697e3631f5de54c9f72eec6fd18db66d36c1d6de2e7a4b35f",
+      "s4.py": "820725173a7698362f6faeb8dec263259add4edc377fd7ccb91e7b02b9ef63d5",
+      "scoring.py": "f505b48536392d02e82636767104570fab2ebb81e4a47d8a2dd88547b824c5a4",
+      "stage.py": "989203c731ca52144da6d8a570ad9b8a7a6fc12ee00895b20c5475e42dc6f737",
+      "stops.py": "aa60a911e46a05ad999968ff2b5d7727cf3229ada155bd61c7cdf68abe7f8d5b"
+    },
+    "performance_targets": {
+      "mean_cost_usd": {
+        "final": "0.20",
+        "observed_in_s3": "0.000459",
+        "original": "0.20"
+      },
+      "p95_automatic_s": {
+        "final": "60",
+        "observed_in_s3": {
+          "c1": 11.21,
+          "c5": 12.931
+        },
+        "original": "60"
+      }
+    },
+    "rating": {
+      "model_instructions_sha256": "5d11eddd199180ad3e4dc632d733413320e836a0f981cc3669d5431c9d1ecfc7",
+      "order_seed": 20261227,
+      "same_rater_days": 7,
+      "second_rating_per_arm": 10,
+      "second_rating_seed": 20261229
+    },
+    "reasons": {},
+    "rules": {
+      "bootstrap_seed": 20261226,
+      "decision_level": "0.9875",
+      "descriptive_level": "0.95",
+      "guardrail_coverage_margin": "0.05",
+      "guardrail_precision": null,
+      "guardrail_rate_margin": "0.05",
+      "max_excluded": "0.25",
+      "min_groups": 5,
+      "mwd_success": "0.10",
+      "mwd_tool_calls": "-1.0",
+      "noninferiority": "-0.05",
+      "resamples": 10000,
+      "target_category": "0.75",
+      "target_coverage": "0.90",
+      "target_precision": "0.95",
+      "target_success": "0.85"
+    }
+  }
+}
