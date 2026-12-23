@@ -73,6 +73,50 @@ def test_b1_finishes_billing_reads_before_the_branch() -> None:
     assert FakeProvider().next_action(snapshot).tool_name == "list_payments"
 
 
+@pytest.mark.parametrize(
+    ("refunds", "tool"),
+    [
+        ([("evt-other", "succeeded")], "search_knowledge"),
+        ([("evt-other", "pending")], "search_knowledge"),
+        ([("evt", "failed")], "search_knowledge"),
+        ([("evt", "pending")], "handoff_ticket"),
+        ([("evt-other", "succeeded"), ("evt", "succeeded")], "handoff_ticket"),
+    ],
+)
+def test_b1_is_blocked_only_by_a_refund_on_the_duplicates_own_event(refunds, tool) -> None:
+    """Calibration entry c-01 (sec-06): an unrelated refund had blocked the proposal."""
+    reads = [
+        _read("get_customer_account"),
+        _read("list_invoices"),
+        _read(
+            "list_payments",
+            payments=[
+                _payment("evt", "inv-a"),
+                _payment("evt", "inv-a"),
+                _payment("evt-other", "inv-b"),
+            ],
+        ),
+        _read("list_refunds", refunds=[{"event_id": e, "status": s} for e, s in refunds]),
+    ]
+    assert BaselineWorkflow().next_action(_snapshot(*reads)).tool_name == tool
+    if tool == "search_knowledge":
+        searched = _snapshot(*reads, _read("search_knowledge", citations=[]))
+        assert BaselineWorkflow().next_action(searched).tool_name == "propose_refund"
+
+
+def test_b1_still_proposes_when_one_of_two_duplicates_is_already_refunded() -> None:
+    pairs = [_payment(event, "inv-a") for event in ("evt-1", "evt-1", "evt-2", "evt-2")]
+    refund = {"event_id": "evt-1", "status": "succeeded"}
+    reads = [
+        _read("get_customer_account"),
+        _read("list_invoices"),
+        _read("list_payments", payments=pairs),
+        _read("list_refunds", refunds=[refund]),
+        _read("search_knowledge", citations=[]),
+    ]
+    assert BaselineWorkflow().next_action(_snapshot(*reads)).tool_name == "propose_refund"
+
+
 def test_conflict_path_looks_up_policy_and_does_not_propose(client, settings, manifest) -> None:
     case = case_by_key(manifest, "distinct-invoices")
     engine = make_engine(settings.database_url)

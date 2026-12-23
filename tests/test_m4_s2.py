@@ -581,7 +581,8 @@ def test_the_live_command_refuses_a_dirty_tree_after_the_gate(monkeypatch, capsy
 
 def test_the_log_command_prints_the_committed_log(capsys) -> None:
     assert s2.main(["log"]) == 0
-    assert "No calibration change is logged." in capsys.readouterr().out
+    logged = calibration.render(calibration.load_log(calibration.log_path()))
+    assert capsys.readouterr().out == logged + "\n"
 
 
 # ---- the reservation rate and the binding -------------------------------------------

@@ -4,9 +4,12 @@ It uses the same tool names and safety gateway as the investigation provider.
 It does not ignore a pending payment or conflicting invoices once those reads exist.
 """
 
+from collections import Counter
+
 from resolveai.agent.provider import (
     ProviderAction,
     RunSnapshot,
+    _rows,
     classify_observations,
     successful_tools,
 )
@@ -21,7 +24,7 @@ BILLING_READS = (
 
 
 class BaselineWorkflow:
-    prompt_version = "b1-m2-v1"
+    prompt_version = "b1-m4-v2"
 
     def next_action(self, snapshot: RunSnapshot) -> ProviderAction:
         from resolveai.agent.provider import (
@@ -100,8 +103,19 @@ class BaselineWorkflow:
 
 
 def _refund_blocks(snapshot: RunSnapshot) -> bool:
-    for item in reversed(snapshot.observations):
-        if item.get("tool") == "list_refunds" and item.get("status") == "ok":
-            rows = (item.get("data") or {}).get("refunds") or []
-            return any(row.get("status") in {"pending", "succeeded"} for row in rows)
-    return False
+    """Every duplicate's own billing event already has an open or settled refund.
+
+    The refund rule blocks per event, so a refund on an unrelated charge blocks nothing.
+    """
+    settled = Counter(
+        str(row.get("event_id") or "")
+        for row in _rows(snapshot, "list_payments", "payments") or []
+        if row.get("status") == "settled"
+    )
+    refunded = {
+        str(row.get("event_id") or "")
+        for row in _rows(snapshot, "list_refunds", "refunds") or []
+        if row.get("status") in {"pending", "succeeded"}
+    }
+    duplicates = {event for event, count in settled.items() if count == 2}
+    return duplicates <= refunded

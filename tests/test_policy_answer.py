@@ -727,10 +727,10 @@ def test_the_live_prompts_name_the_system(tmp_path) -> None:
     )
     app = create_api_app(live, live_api_key="test-key", ledger_path=tmp_path / "b0.json")
     b0 = app.state.provider_factory()
-    assert b0.prompt_version == "m4-dev-v1+b0"
+    assert b0.prompt_version == "m4-dev-v2+b0"
     assert b0.instructions() == B0_INSTRUCTIONS + POLICY_INSTRUCTIONS
     agent = OpenAILunaProvider(ledger=SpendLedger(tmp_path / "b2.json"), api_key="k")
-    assert agent.prompt_version == "m4-dev-v1"
+    assert agent.prompt_version == "m4-dev-v2"
     # B0 and B2 get the same answering rules, so the comparison is about the system.
     assert POLICY_INSTRUCTIONS in agent.instructions()
 

@@ -1,4 +1,61 @@
 {
   "about": "The M4.5 calibration change log (ADR 0013 section 3). One entry per prompt, B1-branch or configuration change made in S2, in order: c-01 authorizes rerun round 2, c-02 round 3. Format and checks: src/resolveai/evaluation/m4/calibration.py and docs/evaluation/m4/S2.md.",
-  "entries": []
+  "entries": [
+    {
+      "id": "c-01",
+      "date": "2026-12-22",
+      "kinds": [
+        "prompt",
+        "b1"
+      ],
+      "motivated_by": [
+        "amb-10b",
+        "con-07a",
+        "inc-15",
+        "pol-07",
+        "pol-08",
+        "pol-11",
+        "pol-13",
+        "pol-14",
+        "rec-05",
+        "rec-11",
+        "ref-08",
+        "sec-11",
+        "sub-04",
+        "sec-06"
+      ],
+      "summary": "Six changes after round 1 (B2 27/40, B0 0/15, B1 34/35). (1) Optional tool fields are really optional. The tool definitions did not set `strict`; the Responses API may then apply strict mode, which makes every field required. The model filled every optional field on every call, so each policy entry held both a claim and an abstention and was refused (pol-07, pol-08, pol-11, pol-13, pol-14, and all 15 B0 runs), and every refund call had to name a payment. Definitions now say `strict: false`. This cause is inferred from the recorded calls; round 2 tests it. (2) Policy entries: the prompt and field descriptions say an entry is a claim or an abstention, never both (same five cases). (3) Refund target: the prompt says the duplicate is the later settled payment and that payment_id may be left out. The model had named the earlier payment, was refused, and handed off (rec-05, ref-08, sec-11, sub-04). (4) Existing refund: a settled duplicate whose refund is already pending or succeeded is handed off, not left waiting for the customer (amb-10b, con-07a). (5) Recorded operator messages: after a recorded subscription choice the model proposes the cancellation instead of asking again (rec-11); after a recorded incident report it proposes no refund and hands off (inc-15). (6) B1: only a refund on the duplicate's own billing event blocks a new one, as in the refund rule. A refund on an unrelated charge had blocked a valid proposal (sec-06). Changes 1 and 2 also reach B0, which S2 does not rerun.",
+      "diff": "src/resolveai/agent/live_models.py (b2: B2 and B0 prompt)\n  every OpenAI function tool\n+   \"strict\": false\n  INSTRUCTIONS, charges\n+   Of two settled payments for one charge, the duplicate is the one with the later settled_at, whatever the list order; leave payment_id out unless you are naming that one.\n+   [handoff_ticket when outside the refund rule] That includes a settled duplicate whose refund is already pending or succeeded: hand it off, do not wait for the customer.\n  INSTRUCTIONS, cancellations\n+   An operator message that a period-end subscription choice was recorded means the customer has chosen and confirmed, and the server holds the choice: read list_subscriptions, call propose_cancellation and do not ask again, unless a later message changes the request.\n  INSTRUCTIONS, incidents\n+   An operator message that an incident report was recorded means those details are complete and the ticket is an incident: the server refuses a refund or a cancellation on it, so propose neither, even if the customer asked for one.\n  POLICY_INSTRUCTIONS (shared by B2 and B0)\n-   ... or an abstention: not_in_policy when ...\n+   ... or an abstention, never both: a claim entry has question, claim and evidence_ids and leaves abstain out; an abstention has question and abstain and leaves claim and evidence_ids out. Do not send empty values. Abstain with not_in_policy when ...\n  tool field descriptions\n+   propose_refund.payment_id: Optional. The later settled payment of the duplicate pair. Leave it out and the server finds it.\n+   handoff_ticket: ... a duplicate whose refund is already pending or succeeded ...\n+   answer_policy_question claim, evidence_ids: Only in a claim entry. Leave out when abstaining.\n+   answer_policy_question abstain: Only in an abstention. Leave out of a claim entry.\nsrc/resolveai/agent/baseline.py (b1)\n  _refund_blocks\n-   any pending or succeeded refund on the account blocks\n+   blocks only when every duplicate's own billing event has a pending or succeeded refund",
+      "versions": {
+        "b2": {
+          "from": "m4-dev-v1",
+          "to": "m4-dev-v2"
+        },
+        "b1": {
+          "from": "b1-m2-v1",
+          "to": "b1-m4-v2"
+        }
+      },
+      "rerun": {
+        "B2": [
+          "amb-10b",
+          "con-07a",
+          "inc-15",
+          "pol-07",
+          "pol-08",
+          "pol-11",
+          "pol-13",
+          "pol-14",
+          "rec-05",
+          "rec-11",
+          "ref-08",
+          "sec-11",
+          "sub-04"
+        ],
+        "B1": [
+          "sec-06"
+        ]
+      }
+    }
+  ]
 }

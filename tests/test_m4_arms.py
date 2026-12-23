@@ -1,4 +1,4 @@
-"""M4.1 evaluation arm switches and the m4-dev-v1 live prompt (ADR 0013 section 1).
+"""M4.1 evaluation arm switches and the live prompt (ADR 0013 section 1).
 
 The adapter checks make no network call. The runner checks use the fake
 simulator and scripted providers; no billable provider is involved.
@@ -109,7 +109,7 @@ def test_live_request_offers_only_the_phase_tools(monkeypatch, tmp_path) -> None
     monkeypatch.setattr(httpx, "post", fake_post)
     ledger = SpendLedger(tmp_path / "ledger.json")
     adaptive = OpenAILunaProvider(ledger=ledger, api_key="test-key")
-    assert adaptive.prompt_version == PROMPT_VERSION == "m4-dev-v1"
+    assert adaptive.prompt_version == PROMPT_VERSION == "m4-dev-v2"
     adaptive.next_action(
         RunSnapshot(
             observations=[],
@@ -124,12 +124,37 @@ def test_live_request_offers_only_the_phase_tools(monkeypatch, tmp_path) -> None
     assert notes["parameters"]["properties"] == {"waiting": {"type": "boolean"}}
 
     planned = OpenAILunaProvider(ledger=ledger, api_key="test-key", planning="plan_once")
-    assert planned.prompt_version == "m4-dev-v1+plan-once"
+    assert planned.prompt_version == "m4-dev-v2+plan-once"
     planned.next_action(
         RunSnapshot(observations=[], ticket_id="t", permitted_tools=phase_tools("plan_once", False))
     )
     assert [tool["name"] for tool in sent[-1]["tools"]] == [PLAN_TOOL]
     assert sent[-1]["instructions"].endswith(PLAN_ONCE_INSTRUCTIONS)
+
+
+@pytest.mark.parametrize(
+    ("planning", "system", "executed"),
+    [
+        ("adaptive", "agent", False),
+        ("adaptive", "b0", False),
+        ("plan_once", "agent", False),
+        ("plan_once", "agent", True),
+    ],
+)
+def test_every_live_tool_turns_strict_mode_off(tmp_path, planning, system, executed) -> None:
+    """Calibration entry c-01: unset, the API may require every optional field."""
+    adapter = OpenAILunaProvider(
+        ledger=SpendLedger(tmp_path / "l.json"), api_key="k", planning=planning, system=system
+    )
+    adapter._tools = phase_tools(planning, executed, (), system)
+    tools = {tool["name"]: tool for tool in adapter.request_payload()["tools"]}
+    assert set(tools) == set(adapter._tools)
+    assert all(tool["strict"] is False for tool in tools.values())
+    if "propose_refund" in tools:
+        assert tools["propose_refund"]["parameters"]["required"] == []
+    if "answer_policy_question" in tools:
+        entry = tools["answer_policy_question"]["parameters"]["properties"]["entries"]["items"]
+        assert entry["required"] == ["question"]
 
 
 def test_a_plan_returns_every_read_in_one_tool_output(monkeypatch, tmp_path) -> None:
@@ -174,9 +199,7 @@ def test_a_plan_returns_every_read_in_one_tool_output(monkeypatch, tmp_path) -> 
             permitted_tools=phase_tools("plan_once", True),
         )
     )
-    output = next(
-        item for item in sent[-1]["input"] if item.get("type") == "function_call_output"
-    )
+    output = next(item for item in sent[-1]["input"] if item.get("type") == "function_call_output")
     assert output["call_id"] == "plan_1"
     assert [item["tool"] for item in json.loads(output["output"])["results"]] == [
         "get_customer_account",

@@ -9,7 +9,9 @@ from types import SimpleNamespace
 
 import pytest
 
-from resolveai.evaluation.m4 import calibration
+from resolveai.agent.baseline import BaselineWorkflow
+from resolveai.agent.live_models import PROMPT_VERSION
+from resolveai.evaluation.m4 import calibration, s1
 from resolveai.evaluation.m4.latency import Outcomes, case_latency, percentiles
 
 DEVELOPMENT = ("ref-07", "sub-06", "amb-07", "pol-07")
@@ -48,8 +50,20 @@ def _authorize(entry: dict, **change):
     return calibration.authorizing_entry([entry], 2, **arguments)
 
 
-def test_the_committed_log_is_empty_and_well_formed() -> None:
-    assert calibration.load_log(calibration.log_path()) == []
+def test_the_committed_log_is_well_formed_and_describes_the_running_code() -> None:
+    entries = calibration.load_log(calibration.log_path())
+    records, _labels = s1.development_dataset()
+    label = {"b2": "m4-dev-v1", "b1": "b1-m2-v1"}  # what S2 round 1 ran
+    for entry in entries:
+        named = {*entry["motivated_by"], *(c for cases in entry["rerun"].values() for c in cases)}
+        assert named <= set(records)
+        for key, bump in entry["versions"].items():
+            assert bump["from"] == label[key]
+            label[key] = bump["to"]
+    assert label == {"b2": PROMPT_VERSION, "b1": BaselineWorkflow.prompt_version}
+
+
+def test_an_empty_log_renders() -> None:
     assert calibration.render([]) == "No calibration change is logged."
 
 

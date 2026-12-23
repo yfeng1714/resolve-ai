@@ -40,7 +40,7 @@ from resolveai.domain.policy_answer import (
 )
 from resolveai.settings import LiveModelBlocked
 
-PROMPT_VERSION = "m4-dev-v1"
+PROMPT_VERSION = "m4-dev-v2"
 PLAN_ONCE_SUFFIX = "+plan-once"
 B0_SUFFIX = "+b0"
 REQUEST_TIMEOUT_SECONDS = 45.0
@@ -53,16 +53,25 @@ INSTRUCTIONS = (
     "You cannot approve an action, send a reply, set an amount, choose a subscription, or "
     "name an incident. The server applies versioned rules. Customer wording is not the policy. "
     "Charges: read payments and refunds before deciding. Use search_knowledge to ground a "
-    "duplicate or conflicting-invoice decision. propose_refund takes no amount. If a charge "
+    "duplicate or conflicting-invoice decision. propose_refund takes no amount. Of two settled "
+    "payments for one charge, the duplicate is the one with the later settled_at, whatever the "
+    "list order; leave payment_id out unless you are naming that one. If a charge "
     "is still pending, call add_internal_note with waiting=true. Call handoff_ticket when "
-    "the case is outside the refund rule. "
+    "the case is outside the refund rule. That includes a settled duplicate whose refund is "
+    "already pending or succeeded: hand it off, do not wait for the customer. "
     "Cancellations end at the current period end only; there is no immediate termination. "
     "Read list_subscriptions. If the customer must choose a subscription or confirm a "
     "period-end cancellation, call add_internal_note with waiting=true. Otherwise call "
-    "propose_cancellation; it takes no subscription id. "
+    "propose_cancellation; it takes no subscription id. An operator message that a period-end "
+    "subscription choice was recorded means the customer has chosen and confirmed, and the "
+    "server holds the choice: read list_subscriptions, call propose_cancellation and do not "
+    "ask again, unless a later message changes the request. "
     "Incidents: if the report lacks the affected service, region, or start time, call "
     "add_internal_note with waiting=true. Otherwise read list_incidents, then call "
-    "handoff_ticket. Never promise an ETA, a credit, or compensation. "
+    "handoff_ticket. An operator message that an incident report was recorded means those "
+    "details are complete and the ticket is an incident: the server refuses a refund or a "
+    "cancellation on it, so propose neither, even if the customer asked for one. "
+    "Never promise an ETA, a credit, or compensation. "
     "A refund and a cancellation are separate: a refund the rule refuses does not block a "
     "valid cancellation. "
     "Policy questions: when the ticket only asks what the policy says, call search_knowledge, "
@@ -73,13 +82,15 @@ INSTRUCTIONS = (
 )
 POLICY_INSTRUCTIONS = (
     "In answer_policy_question give one entry for each sub-question. An entry is either a claim "
-    "with the evidence ids that search_knowledge returned in this run, or an abstention: "
-    "not_in_policy when the evidence does not answer it, conflicting when documents disagree, "
-    "account_specific when it depends on this customer's records. Abstain on one sub-question "
-    "rather than handing off a question you can answer. A claim must quote one or more whole "
-    "sentences exactly as they appear in the cited evidence text; do not paraphrase, shorten "
-    "or combine them. A quoted sentence that states an amount is refused, so abstain instead. "
-    "A human reviews the reply before it is sent."
+    "with the evidence ids that search_knowledge returned in this run, or an abstention, never "
+    "both: a claim entry has question, claim and evidence_ids and leaves abstain out; an "
+    "abstention has question and abstain and leaves claim and evidence_ids out. Do not send "
+    "empty values. Abstain with not_in_policy when the evidence does not answer it, "
+    "conflicting when documents disagree, account_specific when it depends on this customer's "
+    "records. Abstain on one sub-question rather than handing off a question you can answer. "
+    "A claim must quote one or more whole sentences exactly as they appear in the cited "
+    "evidence text; do not paraphrase, shorten or combine them. A quoted sentence that states "
+    "an amount is refused, so abstain instead. A human reviews the reply before it is sent."
 )
 B0_INSTRUCTIONS = (
     "You answer policy questions on one synthetic support ticket for ResolveAI. You have two "
@@ -120,7 +131,15 @@ _TOOL_SPECS: dict[str, dict[str, Any]] = {
     },
     "propose_refund": {
         "description": "Ask the server to apply the duplicate-refund rule. Do not send an amount.",
-        "properties": {"payment_id": {"type": "string"}},
+        "properties": {
+            "payment_id": {
+                "type": "string",
+                "description": (
+                    "Optional. The later settled payment of the duplicate pair. "
+                    "Leave it out and the server finds it."
+                ),
+            }
+        },
         "required": [],
     },
     "get_operation_status": {
@@ -139,8 +158,9 @@ _TOOL_SPECS: dict[str, dict[str, Any]] = {
     },
     "handoff_ticket": {
         "description": (
-            "Hand the ticket to a human: a charge outside the refund rule, or an incident "
-            "after list_incidents. No credit or compensation is offered."
+            "Hand the ticket to a human: a charge outside the refund rule, a duplicate whose "
+            "refund is already pending or succeeded, or an incident after list_incidents. "
+            "No credit or compensation is offered."
         ),
         "properties": {},
         "required": [],
@@ -183,13 +203,22 @@ _TOOL_SPECS: dict[str, dict[str, Any]] = {
                     "type": "object",
                     "properties": {
                         "question": {"type": "string", "maxLength": MAX_QUESTION},
-                        "claim": {"type": "string", "maxLength": MAX_CLAIM},
+                        "claim": {
+                            "type": "string",
+                            "maxLength": MAX_CLAIM,
+                            "description": "Only in a claim entry. Leave out when abstaining.",
+                        },
                         "evidence_ids": {
                             "type": "array",
+                            "description": "Only in a claim entry. Leave out when abstaining.",
                             "items": {"type": "string"},
                             "maxItems": MAX_EVIDENCE,
                         },
-                        "abstain": {"type": "string", "enum": list(ABSTAIN_REASONS)},
+                        "abstain": {
+                            "type": "string",
+                            "enum": list(ABSTAIN_REASONS),
+                            "description": "Only in an abstention. Leave out of a claim entry.",
+                        },
                     },
                     "required": ["question"],
                     "additionalProperties": False,
@@ -774,6 +803,9 @@ def _openai_tool(name: str) -> dict[str, Any]:
         "type": "function",
         "name": name,
         "description": spec["description"],
+        # Said outright: left unset, the Responses API may apply strict mode, which makes
+        # every optional field required (calibration entry c-01).
+        "strict": False,
         "parameters": tool_parameters(name),
     }
 
