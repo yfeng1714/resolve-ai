@@ -382,9 +382,10 @@ def content_proof(
         "harness_files_changed_since": sorted(harness),
     }
     targets = report["targets"]
+    micros = targets["mean_cost_per_ticket"]["observed_micros"]
     observed = {
         "p95_automatic_s": targets["p95_automatic_s"]["observed"],
-        "mean_cost_micros": targets["mean_cost_per_ticket"]["observed_micros"],
+        "mean_cost_usd": None if micros is None else f"{Decimal(micros) / 1_000_000:f}",
     }
     return evidence, observed, problems
 
@@ -514,8 +515,7 @@ def propose(
         confirmation, performance, settings, git["commit"], checkout
     )
     for name in targets:
-        source = "p95_automatic_s" if name == "p95_automatic_s" else "mean_cost_micros"
-        targets[name]["observed_in_s3"] = observed[source]
+        targets[name]["observed_in_s3"] = observed[name]
     config = config_material(settings, git["commit"], _checked_on(pricing_checked_on), checkout)
     prereg = prereg_material(rules, targets, reasons, checkout)
     record = assemble(mode="final", config=config, prereg=prereg, evidence=evidence)

@@ -240,7 +240,12 @@ def test_h_prereg_covers_the_three_sections_the_numbers_and_the_code(checkout) -
         "final": "60",
         "observed_in_s3": {"c1": 11.2, "c5": 12.9},
     }
-    assert targets["mean_cost_usd"]["observed_in_s3"] == 459
+    # S3 reports 459 micro-dollars; the record states dollars, exactly, like the targets.
+    assert targets["mean_cost_usd"] == {
+        "original": "0.20",
+        "final": "0.20",
+        "observed_in_s3": "0.000459",
+    }
 
 
 def test_a_section_ends_at_the_next_heading() -> None:
