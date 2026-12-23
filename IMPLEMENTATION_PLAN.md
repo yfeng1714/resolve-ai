@@ -34,8 +34,8 @@ S1 run under an owner-approved $1 cap, stopped for review on its first run on 20
 after the owner-approved fixes, the rerun the same day reported `go`, which the owner signed
 off on 2026-12-22. These statuses are recorded in section 9.6.
 M4.5a, the S2 and S3 runners, is built and committed. S2 rounds 1 and 2 ran live on 2026-12-22.
-The owner approved calibration change c-02 and the confirmation pass that ends S2 on
-2026-12-23 (section 9.6); no S3 paid call has run.
+The confirmation pass on 2026-12-23 ended S2 and calibration (section 9.6); no S3 paid
+call has run.
 Fake-provider checks remain the development and CI default.
 
 ## 1. Repository audit and constraints
@@ -1248,14 +1248,21 @@ H_prereg), then run the frozen campaign.
    - Round 1 (2026-12-22): a first folder stopped after five rejected requests (a bad API
      key). In the second folder B2 passed 27 of 40, B0 0 of 15 and B1 34 of 35.
    - Change c-01 and round 2 (2026-12-22): the 13 failed B2 cases and one B1 case reran.
-     Eight B2 cases passed, five policy answers await the owner's rating, and the B1 case
-     passed. S2 has used 73 live executions and $0.04204, of which $0.009929 is held as
-     unknown.
+     Eight B2 cases passed, the owner rated four of the five policy answers as passed
+     (`pol-11` failed), and the B1 case passed. S2 had then used 73 live executions and
+     $0.04204, of which $0.009929 is held as unknown.
    - Approved by the owner on 2026-12-23: change c-02 (a separate search for each policy
      sub-question, prompt `m4-dev-v3`) and the confirmation pass (`confirm.py`; ADR 0013
-     revision 8). The pass runs all 40 B2 cases, B0 5 × 3
-     and the free B1 cases once more on the final prompt, in place of the last rerun round,
-     and ends calibration. S2's limits stay at 135 live executions and $1.0125.
+     revision 8). The pass runs all 40 B2 cases, B0 5 × 3 and the free B1 cases once more
+     on the final prompt, in place of the last rerun round, and ends calibration. S2's
+     limits stay at 135 live executions and $1.0125.
+   - Confirmation pass (2026-12-23, `e8bd00c`): all six checks pass and there was no
+     critical violation. With the owner's ratings, B2 passed 38 of 40, B0 12 of 15 and B1
+     35 of 35. B2 failed `con-04` (a correct handoff without the required policy citation)
+     and `pol-14`. B0 failed `pol-14` all three times. In every `pol-14` run the answer
+     said the policy does not cover fix times, which it does. Neither gets a further
+     change. The pass cost $0.024526; S2 used 128 live executions and $0.066566 in total,
+     $0.009929 of it unknown. Calibration has ended.
    - Policy answers are kept in the results rows and the review package. S3 takes the
      serial-lane latency from the confirmation pass alone and refuses another prompt, B1 or
      configuration.

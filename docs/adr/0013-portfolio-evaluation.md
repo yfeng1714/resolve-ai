@@ -2,9 +2,8 @@
 
 Status: Accepted on 2026-11-25 at revision 6. Amended on 2026-12-02 by
 owner decision (revision 7, pending review): policy claims must quote the
-policy (section 2 item 3, section 7). Revision 8, proposed on 2026-12-22 and
-in force only once the owner commits it: S2 ends with one confirmation pass
-(section 9). Acceptance covers the
+policy (section 2 item 3, section 7). Revision 8, accepted
+by the owner on 2026-12-23: S2 ends with one confirmation pass (section 9). Acceptance covers the
 design. It does not authorize dataset freezing, a paid model call, or a
 change to accepted business, approval, tenant, or recovery behavior.
 Implementation proceeds by owner-delegated slices, starting with M4.1 on
@@ -1217,7 +1216,7 @@ max(observed p95, $0.006) × 1.25. If that exceeds the placeholder, the
 stage waits for the owner. Adjudication reruns are not in these totals.
 They need their own owner approval and budget.
 
-**S2's confirmation pass (proposed, revision 8).** The S2 row above reruns
+**S2's confirmation pass (revision 8).** The S2 row above reruns
 failed cases only and never reruns B0. After round 2 that leaves the final
 prompt untested on the 27 B2 cases that passed under the first one, and B0
 measured only on a prompt that made every one of its answers fail. S2
